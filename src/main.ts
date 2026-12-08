@@ -3,6 +3,7 @@ import { registerSW } from 'virtual:pwa-register'
 import { Viewer, DEFAULTS, ENVS, formatLen, turnRotation } from './viewer'
 import type { Settings, EnvId, ViewName } from './viewer'
 import { ACCEPT, FORMATS, cadCounter, createDemoModel, extOf, loadFiles, tessellateCad } from './loaders'
+import { findLooseParts, splitMesh, splittableMeshes } from './parts'
 import { EXPORTS, estimateSize } from './exporters'
 import type { CadCount } from './cad.worker'
 import type { ExportFormat } from './exporters'
@@ -49,6 +50,7 @@ const ICON: Record<string, string> = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>',
   ruler: '<path d="M3 17 17 3l4 4L7 21zM7.5 12.5l2 2M10.5 9.5l2 2M13.5 6.5l2 2"/>',
+  explode: '<rect x="9" y="9" width="6" height="6" rx="1"/><path d="M3 3l4 4M3 3h3.5M3 3v3.5M21 3l-4 4M21 3h-3.5M21 3v3.5M3 21l4-4M3 21h3.5M3 21v-3.5M21 21l-4-4M21 21h-3.5M21 21v-3.5"/>',
   full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   sliders: '<path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1M15 4v4M9 10v4M17 16v4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
@@ -308,7 +310,7 @@ const isPrintFormat = () => !!viewer.model && PRINT_FORMATS.has(extOf(viewer.mod
 async function checkMesh(auto: boolean) {
   const model = viewer.model
   if (!model) return
-  const soup = gatherTriangles(model.object)
+  const soup = viewer.assembled(() => gatherTriangles(model.object))
   const triangles = soup.length / 9
   if (!triangles) return setHealth({ state: 'error', error: 'This model has no triangle meshes to check.' })
   if (triangles > MAX_TRIANGLES) return setHealth({ state: 'error', error: `Too dense to check (${triangles.toLocaleString()} triangles).` })
@@ -333,7 +335,7 @@ async function repairMesh() {
   if (!model || health.state !== 'done') return
   const before = health.repair?.before ?? health.report
   const priorLog = health.repair?.log ?? []
-  const soup = gatherTriangles(model.object)
+  const soup = viewer.assembled(() => gatherTriangles(model.object))
   setHealth({ state: 'repairing', msg: 'Starting', pct: 0 })
   try {
     const r = await runRepair(soup, { ...repairOpts }, (msg, pct) => {
@@ -510,6 +512,88 @@ syncers.push(() => {
   projBtn.classList.toggle('on', viewer.s.projection === 'orthographic')
   sectionBtn.classList.toggle('on', viewer.s.section !== 'off')
 })
+// ------------------------------------------------------------------- loose parts / explode
+// 'unknown' until first used: finding parts costs a pass over every triangle, so it only runs on request.
+let looseState: 'unknown' | 'finding' | 'single' | 'ready' = 'unknown'
+let looseCount = 0
+let spread = 1
+const explodeDockBtn = dockBtn('explode', 'Explode loose parts', () => toggleExplode())
+const explodeBtn = h('button', { class: 'btn', onclick: () => toggleExplode() }) as HTMLButtonElement
+const spreadVal = h('span', { class: 'val' })
+const spreadInput = h('input', { type: 'range', min: 0, max: 2, step: 0.01 }) as HTMLInputElement
+spreadInput.addEventListener('input', () => {
+  spread = +spreadInput.value
+  viewer.explode(spread, false)
+  syncExplode()
+})
+spreadInput.addEventListener('dblclick', () => {
+  spread = 1
+  viewer.explode(spread)
+  syncExplode()
+})
+const spreadCtl = h('div', { class: 'ctl col', title: 'Double-click to reset' }, h('div', { class: 'head' }, h('label', {}, 'Spread'), spreadVal), spreadInput)
+const looseNote = h('p', { class: 'note' })
+const explodeGroup = group('Loose parts', h('div', { class: 'row-btns' }, explodeBtn), spreadCtl, looseNote)
+syncers.push(() => syncExplode())
+
+function syncExplode() {
+  const exploded = viewer.explodeTarget > 0
+  const label =
+    looseState === 'finding' ? 'Finding loose parts…' : looseState === 'single' ? 'Single piece' : exploded ? 'Assemble' : 'Explode'
+  explodeBtn.innerHTML = icon('explode') + label
+  explodeBtn.disabled = explodeDockBtn.disabled = looseState === 'finding' || looseState === 'single'
+  explodeDockBtn.classList.toggle('on', exploded)
+  explodeDockBtn.title = looseState === 'single' ? 'Single piece: nothing to explode' : exploded ? 'Assemble' : 'Explode loose parts'
+  spreadCtl.style.display = looseState === 'ready' ? '' : 'none'
+  spreadInput.value = String(spread)
+  spreadInput.style.setProperty('--p', `${(spread / 2) * 100}%`)
+  spreadVal.textContent = `${Math.round(spread * 100)}%`
+  looseNote.textContent =
+    looseState === 'ready'
+      ? `${looseCount} loose parts. Show or hide them in the Parts list.`
+      : looseState === 'single'
+        ? 'This model is one connected piece.'
+        : 'Splits the model into its separate pieces and moves them apart.'
+}
+
+/** First use finds and separates the loose parts, then explodes; after that it toggles explode / assemble. */
+async function toggleExplode() {
+  const model = viewer.model
+  if (!model || looseState === 'finding' || looseState === 'single') return
+  if (looseState === 'ready') {
+    viewer.explode(viewer.explodeTarget > 0 ? 0 : spread)
+    return syncExplode()
+  }
+  if (model.animations.length) return toast('Exploding isn\'t available for animated models.', 'err')
+  looseState = 'finding'
+  syncExplode()
+  await new Promise((r) => setTimeout(r, 30)) // let the button repaint before the main-thread work
+  try {
+    const meshes = splittableMeshes(model.object)
+    const found = await findLooseParts(meshes)
+    if (viewer.model !== model) return
+    const splits: [(typeof meshes)[number], ReturnType<typeof splitMesh>][] = []
+    meshes.forEach((m, i) => found[i].count > 1 && splits.push([m, splitMesh(m, found[i].partOf, found[i].count)]))
+    viewer.separate(splits)
+    looseCount = viewer.parts().length
+    if (looseCount < 2) {
+      looseState = 'single'
+      return toast(`${model.name} is one connected piece, so there's nothing to explode.`, '', 3500)
+    }
+    looseState = 'ready'
+    renderParts()
+    renderStats()
+    viewer.explode(spread)
+    toast(`Separated into ${looseCount} loose parts`, 'ok', 2200)
+  } catch (e) {
+    if (viewer.model !== model) return
+    looseState = 'unknown'
+    toast(`Couldn't find loose parts: ${(e as Error).message}`, 'err', 6000)
+  } finally {
+    if (viewer.model === model) syncExplode()
+  }
+}
+
 const views: [ViewName, string, string][] = [
   ['front', 'F', 'Front (1)'],
   ['top', 'T', 'Top (5)'],
@@ -529,6 +613,7 @@ const dock = h(
   wireBtn,
   edgesBtn,
   sectionBtn,
+  explodeDockBtn,
 )
 
 // ------------------------------------------------------------------- panel
@@ -762,6 +847,7 @@ const toolsPage = h(
   group('Section cut', seg(null, 'section', [['off', 'Off'], ['x', 'X'], ['y', 'Y'], ['z', 'Z']]), sectionCtls),
   animGroup,
   cadGroup,
+  explodeGroup,
   partsGroup,
 )
 
@@ -954,6 +1040,8 @@ function showModel(model: ReturnType<typeof createDemoModel>, reload = false) {
   document.title = `${model.name} — 3D Viewer`
   health = { state: 'idle' }
   doctorBtn.classList.remove('warn')
+  looseState = 'unknown'
+  syncExplode()
   renderStats()
   renderParts()
   renderAnim()

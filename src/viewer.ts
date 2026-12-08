@@ -271,6 +271,13 @@ export class Viewer {
   radius = 1
   center = new THREE.Vector3()
   private bounds = new THREE.Box3()
+  /** Assembled model size (scene axes), even while exploded. */
+  private size = new THREE.Vector3()
+  /** Explode: current amount (0 = assembled), where it is heading, and each part's home + direction. */
+  explodeAmount = 0
+  explodeTarget = 0
+  private explodeAnim: { from: number; to: number; t: number } | null = null
+  private explodeDirs: Map<THREE.Object3D, { base: THREE.Vector3; dir: THREE.Vector3 }> | null = null
   s: Settings = { ...DEFAULTS }
   private matKey = ''
   private needsRender = true
@@ -379,6 +386,17 @@ export class Viewer {
   private loop() {
     const dt = this.clock.getDelta()
     let active = false
+    if (this.explodeAnim) {
+      const ea = this.explodeAnim
+      ea.t = Math.min(1, ea.t + dt / 0.7)
+      const k = ea.t < 0.5 ? 4 * ea.t ** 3 : 1 - (-2 * ea.t + 2) ** 3 / 2
+      this.setExplode(ea.from + (ea.to - ea.from) * k)
+      const end = ea.t >= 1
+      if (end) this.explodeAnim = null
+      this.placeModel(end)
+      if (end) this.onChange()
+      active = true
+    }
     if (this.tween) {
       const tw = this.tween
       tw.t = Math.min(1, tw.t + dt / tw.dur)
@@ -507,6 +525,9 @@ export class Viewer {
       })
     }
     this.originals.clear()
+    this.explodeDirs = null
+    this.explodeAnim = null
+    this.explodeAmount = this.explodeTarget = 0
     this.model = null
   }
 
@@ -519,22 +540,39 @@ export class Viewer {
     const rad = THREE.MathUtils.degToRad
     this.upGroup.rotation.set(this.effectiveUp === 'z' ? -Math.PI / 2 : 0, 0, 0)
     this.rotGroup.rotation.set(rad(s.rotX), rad(s.rotY), rad(s.rotZ))
-    this.modelRoot.position.set(0, 0, 0)
-    this.modelRoot.updateMatrixWorld(true)
+    this.placeModel(true)
+  }
+
+  /**
+   * Centres the model on X/Z and rests it on the ground. `full` also measures the assembled size and re-lays the
+   * stage; explode animation frames skip that to stay cheap.
+   */
+  private placeModel(full: boolean) {
+    const s = this.s
     // Off-axis angles make the cheap (transformed bounding box) estimate loose, so the part would float.
-    const precise = [s.rotX, s.rotY, s.rotZ].some((a) => a % 90 !== 0)
-    const box = new THREE.Box3().setFromObject(this.upGroup, precise)
-    if (box.isEmpty()) box.set(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1))
+    const precise = full && [s.rotX, s.rotY, s.rotZ].some((a) => a % 90 !== 0)
+    const measure = () => {
+      this.modelRoot.position.set(0, 0, 0)
+      this.modelRoot.updateMatrixWorld(true)
+      const box = new THREE.Box3().setFromObject(this.upGroup, precise)
+      if (box.isEmpty()) box.set(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1))
+      return box
+    }
+    if (full) this.assembled(() => measure().getSize(this.size))
+    const box = measure()
     const c = box.getCenter(new THREE.Vector3())
     // centre on X/Z, sit on the ground plane
     this.modelRoot.position.set(-c.x, -box.min.y, -c.z)
     this.modelRoot.updateMatrixWorld(true)
-    this.bounds.setFromObject(this.modelRoot)
+    this.bounds.copy(box).translate(this.modelRoot.position)
     const sphere = this.bounds.getBoundingSphere(new THREE.Sphere())
     this.radius = Math.max(sphere.radius, 1e-6)
     this.center.copy(sphere.center)
-    this.layoutStage()
-    this.clearMeasure()
+    this.updateClipPlane()
+    if (full) {
+      this.layoutStage()
+      this.clearMeasure()
+    }
   }
 
   /** Sizes ground, grid, shadow camera & clip range to the model. */
@@ -786,7 +824,7 @@ export class Viewer {
     content.updateMatrix()
     g.matrixAutoUpdate = false
     g.matrix.copy(content.matrix)
-    g.visible = this.showIssues
+    g.visible = this.showIssues && this.explodeAmount === 0
     content.parent?.add(g)
     this.issueGroup = g
     this.invalidate()
@@ -794,7 +832,7 @@ export class Viewer {
 
   setShowIssues(on: boolean) {
     this.showIssues = on
-    if (this.issueGroup) this.issueGroup.visible = on
+    if (this.issueGroup) this.issueGroup.visible = on && this.explodeAmount === 0
     this.invalidate()
   }
 
@@ -893,6 +931,129 @@ export class Viewer {
       t: 0,
       dur: 0.6,
     }
+  }
+
+  // ----------------------------------------------------------- loose parts
+  /**
+   * Swaps meshes for their loose pieces (from parts.ts). A split root mesh (single-mesh files such as STL)
+   * becomes a group holding the pieces.
+   */
+  separate(splits: [THREE.Mesh, THREE.Mesh[]][]) {
+    const model = this.model
+    if (!model || !splits.length) return
+    this.explode(0, false)
+    const hadEdges = this.edgeLines.length > 0
+    this.removeEdges()
+    for (const [mesh, pieces] of splits) {
+      const orig = this.originals.get(mesh) ?? mesh.material
+      const isRoot = mesh === model.object
+      pieces.forEach((p, i) => {
+        p.name = isRoot || !mesh.name ? `Part ${i + 1}` : `${mesh.name} · ${i + 1}`
+        p.material = orig
+        p.castShadow = mesh.castShadow
+        p.receiveShadow = mesh.receiveShadow
+        this.originals.set(p, orig)
+      })
+      this.originals.delete(mesh)
+      const parent = mesh.parent!
+      if (isRoot) {
+        const g = new THREE.Group()
+        g.name = mesh.name
+        g.position.copy(mesh.position)
+        g.quaternion.copy(mesh.quaternion)
+        g.scale.copy(mesh.scale)
+        for (const p of pieces) {
+          p.position.set(0, 0, 0)
+          p.quaternion.identity()
+          p.scale.set(1, 1, 1)
+        }
+        g.add(...pieces)
+        parent.add(g)
+        model.object = g
+      } else parent.add(...pieces)
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+    }
+    this.explodeDirs = null
+    this.applyMaterials()
+    if (hadEdges) this.buildEdges()
+    this.invalidate()
+    this.onChange()
+  }
+
+  /**
+   * Moves the parts away from the model's centre: 0 = assembled; at 1 a part at the edge of the bounding box
+   * travels half the model's radius further out. Each axis spreads by its share of the box, so flat assemblies
+   * (stacked plates) come apart along their thin axis too. Animated moves also reframe the camera.
+   */
+  explode(amount: number, animate = true) {
+    if (!this.model) return
+    this.explodeTarget = amount
+    if (!animate) {
+      this.explodeAnim = null
+      this.setExplode(amount)
+      this.placeModel(true)
+      this.invalidate()
+      return
+    }
+    // frame the end state now, so the camera travels together with the parts
+    const from = this.explodeAmount
+    this.setExplode(amount)
+    this.placeModel(false)
+    this.flyTo(this.camera.position.clone().sub(this.controls.target).normalize(), true)
+    this.setExplode(from)
+    this.placeModel(false)
+    this.clearMeasure()
+    this.explodeAnim = { from, to: amount, t: 0 }
+  }
+
+  /** Runs `fn` with the parts at home (e.g. to read the assembled geometry), without a visible jump. */
+  assembled<T>(fn: () => T): T {
+    const a = this.explodeAmount
+    if (!a) return fn()
+    this.setExplode(0)
+    try {
+      return fn()
+    } finally {
+      this.setExplode(a)
+    }
+  }
+
+  private setExplode(a: number) {
+    this.explodeAmount = a
+    if (a !== 0) this.explodeDirs ??= this.explodeVectors() // parts are still at home here
+    if (this.explodeDirs) for (const [o, { base, dir }] of this.explodeDirs) o.position.copy(base).addScaledVector(dir, a)
+    if (this.issueGroup) this.issueGroup.visible = this.showIssues && a === 0
+  }
+
+  /** Home position and per-unit offset of every part, from the assembled layout in the model's own frame. */
+  private explodeVectors() {
+    const content = this.model!.object
+    content.updateMatrixWorld(true)
+    const toContent = content.matrixWorld.clone().invert()
+    const m = new THREE.Matrix4()
+    const all = new THREE.Box3()
+    const centers: [THREE.Mesh, THREE.Vector3][] = []
+    for (const mesh of this.originals.keys()) {
+      const g = mesh.geometry
+      if (!g.boundingBox) g.computeBoundingBox()
+      const box = g.boundingBox!.clone().applyMatrix4(m.multiplyMatrices(toContent, mesh.matrixWorld))
+      all.union(box)
+      centers.push([mesh, box.getCenter(new THREE.Vector3())])
+    }
+    const c = all.getCenter(new THREE.Vector3())
+    const ext = all.getSize(new THREE.Vector3())
+    const r = ext.length() / 2 || 1
+    const min = r * 1e-3
+    const dirs = new Map<THREE.Object3D, { base: THREE.Vector3; dir: THREE.Vector3 }>()
+    for (const [mesh, center] of centers) {
+      const d = center.sub(c)
+      d.set((d.x / Math.max(ext.x, min)) * r, (d.y / Math.max(ext.y, min)) * r, (d.z / Math.max(ext.z, min)) * r)
+      // into the frame of the part's parent, which is where its position lives
+      d.applyMatrix3(new THREE.Matrix3().setFromMatrix4(m.multiplyMatrices(toContent, mesh.parent!.matrixWorld)).invert())
+      dirs.set(mesh, { base: mesh.position.clone(), dir: d })
+    }
+    return dirs
   }
 
   // ----------------------------------------------------------- pointer
@@ -1003,7 +1164,7 @@ export class Viewer {
       }
     })
     // Report size in the file's own axes
-    const size = this.bounds.getSize(new THREE.Vector3())
+    const size = this.size.clone()
     if (this.effectiveUp === 'z') size.set(size.x, size.z, size.y)
     return { meshes, triangles, vertices, materials: mats.size, size }
   }
@@ -1150,6 +1311,10 @@ export class Viewer {
       this.rotGroup.add(replacement)
     }
     const keepUp = fmt === 'glb' || fmt === 'gltf' || fmt === 'usdz'
+    // Exports are written assembled; finish any explode animation first so nothing moves mid-export.
+    if (this.explodeAnim) this.explode(this.explodeTarget, false)
+    const exploded = this.explodeAmount
+    if (exploded) this.setExplode(0)
     // Temporarily detach viewer-only state (overlays, centering, debug materials).
     const edges = this.edgeLines.map((l) => [l, l.parent!] as const)
     edges.forEach(([l]) => l.removeFromParent())
@@ -1173,6 +1338,7 @@ export class Viewer {
     } finally {
       this.modelRoot.position.copy(pos)
       this.upGroup.rotation.copy(rot)
+      if (exploded) this.setExplode(exploded)
       this.modelRoot.updateMatrixWorld(true)
       swapped.forEach(([m, mat]) => (m.material = mat))
       edges.forEach(([l, p]) => p.add(l))

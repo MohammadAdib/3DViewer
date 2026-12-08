@@ -449,6 +449,15 @@ function manifoldComponents(w: Work, ed: Edges): Components {
   return { C, comp, rel, order, cstart: Int32Array.from(cstart) }
 }
 
+/**
+ * Labels each triangle of a soup (9 floats per triangle) with its loose part: the vertex-connected pieces left
+ * after welding coincident vertices, as Blender's "Separate by loose parts" sees them.
+ */
+export function looseParts(soup: Float32Array): { partOf: Int32Array; count: number } {
+  const { shellOf, count } = shells(weld(soup))
+  return { partOf: shellOf, count }
+}
+
 /** Vertex-connected shells. */
 function shells(w: Work) {
   const parent = new Int32Array(w.V)
