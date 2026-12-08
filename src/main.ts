@@ -9,7 +9,22 @@ import type { ExportFormat } from './exporters'
 import { DEFAULT_REPAIR, MAX_TRIANGLES, PRINT_FORMATS, analyzeMesh, gatherTriangles, issueCount, repairMesh as runRepair, repairedModel } from './health'
 import type { IssueOverlay, MeshReport, RepairOptions } from './health'
 
-registerSW({ immediate: true })
+// Updates never reload on their own: with nothing open they apply at once, otherwise the user picks when.
+// An update that's put off installs by itself the next time the app is opened.
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    if (!viewer.model && !loading.classList.contains('show')) return void updateSW(true)
+    const note = h(
+      'div',
+      { class: 'toast glass update' },
+      h('span', {}, 'A new version is ready.'),
+      h('button', { class: 'btn', onclick: () => updateSW(true) }, 'Reload'),
+      h('button', { class: 'btn ghost', onclick: () => note.remove() }, 'Later'),
+    )
+    toasts.append(note)
+  },
+})
 
 // ------------------------------------------------------------------- helpers
 type Attrs = Record<string, any>
@@ -741,6 +756,7 @@ const toolsPage = h(
     slider('Field of view', 'fov', 15, 90, 1, (v) => `${v}°`),
     toggle('Auto-rotate', 'autoRotate'),
     slider('Rotate speed', 'autoRotateSpeed', -10, 10, 0.1),
+    seg('Touchpad swipe', 'touchpad', [['orbit', 'Orbit'], ['pan', 'Pan'], ['zoom', 'Zoom']]),
   ),
   group('Orientation', seg('Up axis', 'upAxis', [['auto', 'Auto'], ['y', 'Y-up'], ['z', 'Z-up']]), toggle('Show grid', 'grid')),
   group('Section cut', seg(null, 'section', [['off', 'Off'], ['x', 'X'], ['y', 'Y'], ['z', 'Z']]), sectionCtls),
@@ -788,7 +804,7 @@ const KEYS: [string, string][] = [
   ['O', 'Open file'], ['F', 'Fit view'], ['1–6', 'Front/Back/Left/Right/Top/Bottom'], ['0', 'Isometric'],
   ['P', 'Persp / Ortho'], ['R', 'Auto-rotate'], ['G', 'Grid'], ['W', 'Wireframe'], ['E', 'Edge lines'],
   ['X', 'Section cut'], ['D', 'Mesh check & repair'], ['M', 'Measure'], ['S', 'Screenshot'], ['I', 'Model info'], ['H', 'Panel'],
-  ['Dbl-click', 'Set pivot'], ['Esc', 'Close / cancel'],
+  ['Dbl-click', 'Set pivot'], ['2-finger swipe', 'Orbit / pan (Shift swaps)'], ['Pinch', 'Zoom'], ['Esc', 'Close / cancel'],
 ]
 const help = h(
   'div',

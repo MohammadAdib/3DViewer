@@ -43,6 +43,11 @@ export interface Settings {
   doubleSided: boolean
   autoRotate: boolean
   autoRotateSpeed: number
+  /**
+   * What a two-finger touchpad swipe does; Shift swaps orbit and pan. Pinch always zooms. 'zoom' turns swipe
+   * handling off (every scroll zooms), for smooth-scrolling mice that send touchpad-like wheel events.
+   */
+  touchpad: 'orbit' | 'pan' | 'zoom'
   section: 'off' | 'x' | 'y' | 'z'
   sectionPos: number
   sectionFlip: boolean
@@ -84,6 +89,7 @@ export const DEFAULTS: Settings = {
   doubleSided: false,
   autoRotate: false,
   autoRotateSpeed: 1.5,
+  touchpad: 'orbit',
   section: 'off',
   sectionPos: 0.5,
   sectionFlip: false,
@@ -271,6 +277,7 @@ export class Viewer {
   private clock = new THREE.Clock()
   private tween: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; t: number; dur: number } | null = null
   private hideHelper = false
+  private wheelBurst: WheelBurst = { kind: null, t: 0 }
   onChange: () => void = () => {}
   onError: (msg: string) => void = () => {}
 
@@ -301,6 +308,8 @@ export class Viewer {
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
     this.controls.screenSpacePanning = true
+    // Capture phase on the container runs before OrbitControls' own wheel listener on the canvas.
+    container.addEventListener('wheel', (e) => this.onTouchpadWheel(e), { capture: true, passive: false })
     this.controls.addEventListener('change', () => this.invalidate())
 
     this.viewHelper = new ViewHelper(this.camera, this.renderer.domElement)
@@ -422,6 +431,31 @@ export class Viewer {
     this.ortho.top = h
     this.ortho.bottom = -h
     this.ortho.updateProjectionMatrix()
+  }
+
+  /**
+   * Blender-style touchpad: a two-finger swipe orbits (or pans, per settings; Shift swaps). Pinch arrives
+   * as Ctrl+wheel and mouse wheels are left alone, so OrbitControls still zooms for both.
+   */
+  private onTouchpadWheel(e: WheelEvent) {
+    if (this.s.touchpad === 'zoom' || e.target !== this.renderer.domElement || e.ctrlKey || e.metaKey) return
+    if (wheelSource(e, this.wheelBurst) !== 'pad') return
+    e.preventDefault()
+    e.stopPropagation()
+    const c = this.controls
+    if (!c.enabled) return
+    // Content follows the fingers, like dragging with the mouse. Uses OrbitControls' internal helpers (three r187)
+    // so damping, limits and orthographic panning behave exactly as with a pointer drag.
+    const dx = -e.deltaX
+    const dy = -e.deltaY
+    const ci = c as unknown as { _pan(x: number, y: number): void; _rotateLeft(a: number): void; _rotateUp(a: number): void }
+    if ((this.s.touchpad === 'pan') !== e.shiftKey) ci._pan(dx * c.panSpeed, dy * c.panSpeed)
+    else {
+      const k = (2 * Math.PI * c.rotateSpeed) / this.renderer.domElement.clientHeight
+      ci._rotateLeft(dx * k)
+      ci._rotateUp(dy * k)
+    }
+    c.update()
   }
 
   // --------------------------------------------------------------- model
@@ -1153,6 +1187,31 @@ export class Viewer {
       this.invalidate()
     }
   }
+}
+
+interface WheelBurst {
+  kind: 'pad' | 'mouse' | null
+  t: number
+}
+
+/**
+ * Tells a touchpad swipe from a mouse wheel. A burst of events (under 250 ms apart) keeps the kind of its
+ * first event, so a swipe never turns into a zoom halfway through.
+ */
+function wheelSource(e: WheelEvent, burst: WheelBurst): 'pad' | 'mouse' {
+  const fresh = e.timeStamp - burst.t > 250
+  burst.t = e.timeStamp
+  if (!fresh && burst.kind) return burst.kind
+  // Read deltaMode first: Firefox then reports mouse wheels in lines rather than pixels.
+  const lines = e.deltaMode !== 0
+  const wd = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY
+  let kind: 'pad' | 'mouse'
+  if (lines) kind = 'mouse'
+  else if (e.deltaX !== 0) kind = 'pad' // sideways motion; a plain wheel can't
+  else if (wd === undefined) kind = 'pad' // no legacy delta (Firefox): pixel deltas come from touchpads
+  else if (wd === -3 * e.deltaY) kind = 'pad' // macOS trackpads in Chrome and Safari
+  else kind = wd % 120 === 0 ? 'mouse' : 'pad' // a wheel notch is a multiple of 120 at any display scale
+  return (burst.kind = kind)
 }
 
 function triCount(g: THREE.BufferGeometry) {
