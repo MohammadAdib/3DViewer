@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
 import type { LoadedModel, UpAxis } from './loaders'
 import { setLoaderRenderer } from './loaders'
-import { download, exportObject } from './exporters'
+import { download, encodeObject, exportObject, partFileNames } from './exporters'
 import type { ExportFormat } from './exporters'
 import type { IssueOverlay } from './meshfix'
 
@@ -481,9 +481,11 @@ export class Viewer {
     this.clearModel()
     this.model = model
     const content = model.object
+    let body = 0
     content.traverse((o) => {
       const m = o as THREE.Mesh
       if (m.isMesh) {
+        m.userData.body = body++ // stable body index: survives splitting and matches a re-tessellation
         m.castShadow = true
         m.receiveShadow = true
         this.originals.set(m, m.material)
@@ -1285,22 +1287,64 @@ export class Viewer {
     download(new Blob(chunks, { type: mime.split(';')[0] || 'video/webm' }), `${name}-turntable.${ext}`)
   }
 
-  /**
-   * Exports the model with the part rotation applied. Mesh formats stay in the file's own axes; glTF/USDZ are written Y-up.
-   * `replacement` (e.g. the same CAD file tessellated at another detail level) is exported in the model's place
-   * and disposed afterwards.
-   */
+  /** Exports the whole model as one file (see withExportScene). */
   async export(fmt: ExportFormat, name: string, replacement?: THREE.Object3D) {
+    await this.withExportScene(fmt, replacement, (_content, whole) => exportObject(whole, fmt, name))
+  }
+
+  /**
+   * Exports each visible part to its own file through `save`. Parts keep their place in the assembled model (with
+   * the part rotation), so the files line up when imported together. Resolves to the number of files written.
+   */
+  async exportParts(
+    fmt: ExportFormat,
+    save: (file: string, blob: Blob) => Promise<void>,
+    replacement?: THREE.Object3D,
+    onProgress: (done: number, total: number) => void = () => {},
+  ) {
+    const n = await this.withExportScene(fmt, replacement, async (content) => {
+      const meshes: THREE.Mesh[] = []
+      content.traverse((o) => void ((o as THREE.Mesh).isMesh && !o.userData.isOverlay && meshes.push(o as THREE.Mesh)))
+      const names = partFileNames(meshes.map((m) => m.name))
+      for (let i = 0; i < meshes.length; i++) {
+        const m = meshes[i]
+        // a stand-in carrying the part's full placement, so every format sees it in the right spot
+        const part = new THREE.Mesh(m.geometry, m.material)
+        m.matrixWorld.decompose(part.position, part.quaternion, part.scale)
+        part.name = m.name
+        const root = new THREE.Group()
+        root.name = m.name
+        root.add(part)
+        const { blob, ext } = await encodeObject(root, fmt)
+        await save(`${names[i]}.${ext}`, blob)
+        onProgress(i + 1, meshes.length)
+      }
+      return meshes.length
+    })
+    return n ?? 0
+  }
+
+  /**
+   * Puts the scene in its export state while `fn` runs, then restores it: assembled (not exploded), no centring,
+   * hidden parts and viewer overlays detached, debug materials swapped back, and `replacement` (e.g. the same CAD
+   * file tessellated at another detail level) standing in for the model, disposed afterwards. Mesh formats stay in
+   * the file's own axes; glTF/USDZ are written Y-up. `fn` gets the model content and the object to export whole.
+   */
+  private async withExportScene<T>(
+    fmt: ExportFormat,
+    replacement: THREE.Object3D | undefined,
+    fn: (content: THREE.Object3D, whole: THREE.Object3D) => Promise<T>,
+  ): Promise<T | undefined> {
     if (!this.model) return
     const original = this.model.object
     const content = replacement ?? original
     const ownMats = new Set<THREE.Material>()
     if (replacement) {
-      const a: THREE.Object3D[] = []
-      const b: THREE.Object3D[] = []
-      original.traverse((o) => void (!o.userData.isOverlay && a.push(o)))
-      replacement.traverse((o) => void b.push(o))
-      if (a.length === b.length) a.forEach((o, i) => (b[i].visible = o.visible)) // keep hidden parts hidden
+      // keep hidden parts hidden: a body is exported if any of its (possibly split) pieces is shown
+      const shown = new Set<number>()
+      original.traverse((o) => void ((o as THREE.Mesh).isMesh && o.visible && shown.add(o.userData.body)))
+      let body = 0
+      replacement.traverse((o) => void ((o as THREE.Mesh).isMesh && (o.visible = shown.has(body++))))
       replacement.traverse((o) => {
         const m = o as THREE.Mesh
         if (!m.isMesh) return
@@ -1328,14 +1372,27 @@ export class Viewer {
         m.material = orig
       }
     }
+    // Hidden parts are left out of every format (the STL/OBJ/PLY exporters ignore visibility on their own).
+    const hidden: [THREE.Object3D, THREE.Object3D, number][] = []
+    content.traverse((o) => {
+      if (o.visible || o === content || !o.parent) return
+      for (let p: THREE.Object3D | null = o.parent; p && p !== content; p = p.parent) if (!p.visible) return // an ancestor is already out
+      hidden.push([o, o.parent, o.parent.children.indexOf(o)])
+    })
+    hidden.forEach(([o]) => o.removeFromParent())
     const pos = this.modelRoot.position.clone()
     const rot = this.upGroup.rotation.clone()
     this.modelRoot.position.set(0, 0, 0)
     if (!keepUp) this.upGroup.rotation.set(0, 0, 0)
     this.modelRoot.updateMatrixWorld(true)
     try {
-      await exportObject(keepUp ? this.upGroup : content, fmt, name)
+      return await fn(content, keepUp ? this.upGroup : content)
     } finally {
+      for (const [o, parent, i] of hidden.reverse()) {
+        parent.add(o)
+        parent.children.splice(parent.children.indexOf(o), 1)
+        parent.children.splice(i, 0, o) // back in its old slot, so the Parts list keeps its order
+      }
       this.modelRoot.position.copy(pos)
       this.upGroup.rotation.copy(rot)
       if (exploded) this.setExplode(exploded)

@@ -38,7 +38,8 @@ export function estimateSize(fmt: ExportFormat, t: number, v: number) {
   }
 }
 
-export async function exportObject(obj: THREE.Object3D, fmt: ExportFormat, baseName: string) {
+/** Encodes an object in the given format. */
+export async function encodeObject(obj: THREE.Object3D, fmt: ExportFormat): Promise<{ blob: Blob; ext: string }> {
   obj.updateMatrixWorld(true)
   let data: BlobPart
   let ext: string
@@ -87,7 +88,25 @@ export async function exportObject(obj: THREE.Object3D, fmt: ExportFormat, baseN
       break
     }
   }
-  download(new Blob([data], { type: mime }), `${baseName}.${ext}`)
+  return { blob: new Blob([data], { type: mime }), ext }
+}
+
+export async function exportObject(obj: THREE.Object3D, fmt: ExportFormat, baseName: string) {
+  const { blob, ext } = await encodeObject(obj, fmt)
+  download(blob, `${baseName}.${ext}`)
+}
+
+/** Safe, unique file names (without extension) for parts: Windows-illegal characters replaced, repeats numbered. */
+export function partFileNames(names: string[]): string[] {
+  const taken = new Set<string>()
+  return names.map((raw, i) => {
+    let base = raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().replace(/[. ]+$/, '').slice(0, 120) || `Part ${i + 1}`
+    if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(base)) base += '_'
+    let name = base
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n})`
+    taken.add(name.toLowerCase())
+    return name
+  })
 }
 
 export function download(blob: Blob, filename: string) {

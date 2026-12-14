@@ -143,6 +143,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .menu button b { font-weight: 600; min-width: 74px; }
 .menu button span { color: var(--muted); font-size: 12px; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
+.menu-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px 8px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
 
 /* ---------------------------------------------------------------- stats */
 .stats {

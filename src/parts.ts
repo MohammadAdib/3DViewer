@@ -147,6 +147,7 @@ export function splitMesh(mesh: THREE.Mesh, partOf: Int32Array, count: number): 
     piece.scale.copy(mesh.scale)
     piece.visible = mesh.visible
     piece.renderOrder = mesh.renderOrder
+    piece.userData = { ...mesh.userData } // keeps userData.body, the source body index
     pieces.push({ mesh: piece, tris: list.length })
   }
   pieces.sort((a, b) => b.tris - a.tris)

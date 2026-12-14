@@ -4,7 +4,7 @@ import { Viewer, DEFAULTS, ENVS, formatLen, turnRotation } from './viewer'
 import type { Settings, EnvId, ViewName } from './viewer'
 import { ACCEPT, FORMATS, cadCounter, createDemoModel, extOf, loadFiles, tessellateCad } from './loaders'
 import { findLooseParts, splitMesh, splittableMeshes } from './parts'
-import { EXPORTS, estimateSize } from './exporters'
+import { EXPORTS, download, estimateSize } from './exporters'
 import type { CadCount } from './cad.worker'
 import type { ExportFormat } from './exporters'
 import { DEFAULT_REPAIR, MAX_TRIANGLES, PRINT_FORMATS, analyzeMesh, gatherTriangles, issueCount, repairMesh as runRepair, repairedModel } from './health'
@@ -182,11 +182,17 @@ const badgeEl = h('span', { class: 'badge' })
 const btn = (name: string, title: string, onclick: (e: MouseEvent) => void, cls = '') =>
   h('button', { class: `btn icon ${cls}`, title, 'aria-label': title, html: icon(name), onclick })
 
+// With "Each part to its own file" on, a format writes one file per part (STEP bodies, or an STL's loose parts).
+const exportHeading = h('h6', {}, 'Export model')
+const exportParts = h('input', { type: 'checkbox' }) as HTMLInputElement
+exportParts.addEventListener('change', () => (exportHeading.textContent = exportParts.checked ? 'Export parts to a folder' : 'Export model'))
+const exportPartsToggle = h('label', { class: 'menu-toggle' }, h('span', {}, 'Each part to its own file'), h('span', { class: 'switch' }, exportParts, h('i')))
 const exportMenu = h(
   'div',
   { class: 'menu glass' },
-  h('h6', {}, 'Export model'),
-  ...EXPORTS.map((e) => h('button', { onclick: () => doExport(e.id) }, h('b', {}, e.label), h('span', {}, e.hint))),
+  exportHeading,
+  exportPartsToggle,
+  ...EXPORTS.map((e) => h('button', { onclick: () => (exportParts.checked ? doExportParts(e.id) : doExport(e.id)) }, h('b', {}, e.label), h('span', {}, e.hint))),
   h('hr'),
   h('h6', {}, 'Capture'),
   h('button', { onclick: () => doScreenshot() }, h('b', {}, 'PNG'), h('span', {}, 'Hi-res screenshot · S')),
@@ -559,36 +565,50 @@ function syncExplode() {
 /** First use finds and separates the loose parts, then explodes; after that it toggles explode / assemble. */
 async function toggleExplode() {
   const model = viewer.model
-  if (!model || looseState === 'finding' || looseState === 'single') return
+  if (!model) return
   if (looseState === 'ready') {
     viewer.explode(viewer.explodeTarget > 0 ? 0 : spread)
     return syncExplode()
   }
-  if (model.animations.length) return toast('Exploding isn\'t available for animated models.', 'err')
+  if ((await separateLooseParts(model)) && viewer.model === model) {
+    viewer.explode(spread)
+    syncExplode()
+  }
+}
+
+/** Finds and splits the model's loose parts (once per model). Resolves true when it has two or more parts. */
+async function separateLooseParts(model: ReturnType<typeof createDemoModel>): Promise<boolean> {
+  if (looseState !== 'unknown') return looseState === 'ready'
+  if (model.animations.length) {
+    toast('Separating parts isn\'t available for animated models.', 'err')
+    return false
+  }
   looseState = 'finding'
   syncExplode()
   await new Promise((r) => setTimeout(r, 30)) // let the button repaint before the main-thread work
   try {
     const meshes = splittableMeshes(model.object)
     const found = await findLooseParts(meshes)
-    if (viewer.model !== model) return
+    if (viewer.model !== model) return false
     const splits: [(typeof meshes)[number], ReturnType<typeof splitMesh>][] = []
     meshes.forEach((m, i) => found[i].count > 1 && splits.push([m, splitMesh(m, found[i].partOf, found[i].count)]))
     viewer.separate(splits)
     looseCount = viewer.parts().length
     if (looseCount < 2) {
       looseState = 'single'
-      return toast(`${model.name} is one connected piece, so there's nothing to explode.`, '', 3500)
+      toast(`${model.name} is one connected piece, so there are no parts to separate.`, '', 3500)
+      return false
     }
     looseState = 'ready'
     renderParts()
     renderStats()
-    viewer.explode(spread)
     toast(`Separated into ${looseCount} loose parts`, 'ok', 2200)
+    return true
   } catch (e) {
-    if (viewer.model !== model) return
+    if (viewer.model !== model) return false
     looseState = 'unknown'
     toast(`Couldn't find loose parts: ${(e as Error).message}`, 'err', 6000)
+    return false
   } finally {
     if (viewer.model === model) syncExplode()
   }
@@ -905,7 +925,7 @@ const exportDlg = h('div', { class: 'modal', onclick: (e: MouseEvent) => e.targe
 let exportDlgKey: ((k: string) => boolean) | null = null
 
 /** Resolves to the chosen detail level, or null if cancelled. */
-function askCadExportQuality(fmt: ExportFormat, file: File): Promise<number | null> {
+function askCadExportQuality(fmt: ExportFormat, file: File, perPart = false): Promise<number | null> {
   return new Promise((resolve) => {
     const model = viewer.model!
     const shown = model.cadQuality ?? viewer.s.cadQuality
@@ -953,7 +973,7 @@ function askCadExportQuality(fmt: ExportFormat, file: File): Promise<number | nu
       h(
         'div',
         { class: 'box glass' },
-        h('h3', {}, `Export ${label}`),
+        h('h3', {}, perPart ? `Export parts as ${label}` : `Export ${label}`),
         h('p', { class: 'note' }, `${model.name} is a ${model.format} CAD model. Pick how finely its curved surfaces are turned into triangles.`),
         h('div', { class: 'qlist' }, ...rows.map((r) => r.row)),
         h('p', { class: 'note' }, 'Sizes are estimates. More detail gives smoother curves and bigger files.'),
@@ -961,7 +981,7 @@ function askCadExportQuality(fmt: ExportFormat, file: File): Promise<number | nu
           'div',
           { class: 'row-btns' },
           h('button', { class: 'btn', onclick: () => finish(null) }, 'Cancel'),
-          h('button', { class: 'btn primary', onclick: () => finish(chosen) }, `Export ${label}`),
+          h('button', { class: 'btn primary', onclick: () => finish(chosen) }, perPart ? 'Export parts' : `Export ${label}`),
         ),
       ),
     )
@@ -1075,6 +1095,58 @@ async function doExport(fmt: ExportFormat) {
     loadingMsg.textContent = 'Writing file…'
     await viewer.export(fmt, baseName(), replacement)
     toast(`Exported ${baseName()}.${fmt === 'stl-ascii' ? 'stl' : fmt}`, 'ok')
+  } catch (e) {
+    console.error(e)
+    toast(`Export failed: ${(e as Error).message}`, 'err', 6000)
+  } finally {
+    loading.classList.remove('show')
+  }
+}
+
+/**
+ * Writes every visible part to its own file: straight into a folder the user picks where the browser supports
+ * it (Chrome, Edge), otherwise as separate downloads. STEP bodies are exported as they are; a single-mesh model
+ * (e.g. STL) is split into its loose parts first.
+ */
+async function doExportParts(fmt: ExportFormat) {
+  exportMenu.classList.remove('open')
+  const model = viewer.model
+  if (!model) return
+  // Pick the folder first, while the click still counts as a user gesture (the picker requires one).
+  const pickFolder = (window as unknown as { showDirectoryPicker?: (o?: object) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker
+  let dir: FileSystemDirectoryHandle | null = null
+  if (pickFolder) {
+    try {
+      dir = await pickFolder.call(window, { id: 'export-parts', mode: 'readwrite', startIn: 'downloads' })
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') toast(`Couldn't use that folder: ${(e as Error).message}`, 'err', 6000)
+      return
+    }
+  }
+  if (viewer.parts().length < 2 && !(await separateLooseParts(model))) return
+  if (viewer.model !== model) return
+  const cad = cadSource()
+  const quality = cad ? await askCadExportQuality(fmt, cad, true) : null
+  if (cad && quality === null) return
+  loadingFile.textContent = `Exporting parts as ${fmt === 'stl-ascii' ? 'STL' : fmt.toUpperCase()}`
+  loadingMsg.textContent = 'Preparing…'
+  loading.classList.add('show')
+  await new Promise((r) => setTimeout(r, 30))
+  try {
+    const retess = cad && quality !== null && quality !== model.cadQuality
+    const replacement = retess ? await tessellateCad(cad, quality, (m) => (loadingMsg.textContent = m)) : undefined
+    const save = async (file: string, blob: Blob) => {
+      if (dir) {
+        const w = await (await dir.getFileHandle(file, { create: true })).createWritable()
+        await w.write(blob)
+        await w.close()
+      } else {
+        download(blob, file)
+        await new Promise((r) => setTimeout(r, 250)) // browsers drop downloads fired too close together
+      }
+    }
+    const n = await viewer.exportParts(fmt, save, replacement, (done, total) => (loadingMsg.textContent = `Writing part ${done} of ${total}…`))
+    toast(dir ? `Exported ${n} parts to the “${dir.name}” folder` : `Exported ${n} parts`, 'ok', 4000)
   } catch (e) {
     console.error(e)
     toast(`Export failed: ${(e as Error).message}`, 'err', 6000)
