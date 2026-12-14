@@ -360,23 +360,3 @@ async function parseCad(ext: string, buffer: ArrayBuffer, onProgress: Progress, 
   meshes.forEach((m) => g.add(m))
   return g
 }
-
-// ---------------------------------------------------------------- Demo model
-export function createDemoModel(): LoadedModel {
-  const group = new THREE.Group()
-  group.name = 'Demo'
-  const knot = new THREE.Mesh(
-    new THREE.TorusKnotGeometry(1, 0.32, 400, 64, 2, 3),
-    new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, metalness: 0.2, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }),
-  )
-  knot.name = 'Torus Knot'
-  knot.position.y = 1.55
-  const base = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.35, 1.5, 0.22, 96),
-    new THREE.MeshStandardMaterial({ color: 0x1f2433, metalness: 0.8, roughness: 0.35 }),
-  )
-  base.name = 'Pedestal'
-  base.position.y = 0.11
-  group.add(knot, base)
-  return { object: group, name: 'demo.glb', format: 'Demo', upAxis: 'y', animations: [], bytes: 0 }
-}

@@ -2,7 +2,8 @@ import './style.css'
 import { registerSW } from 'virtual:pwa-register'
 import { Viewer, DEFAULTS, ENVS, formatLen, turnRotation } from './viewer'
 import type { Settings, EnvId, ViewName } from './viewer'
-import { ACCEPT, FORMATS, cadCounter, createDemoModel, extOf, loadFiles, tessellateCad } from './loaders'
+import { ACCEPT, FORMATS, cadCounter, extOf, loadFiles, tessellateCad } from './loaders'
+import type { LoadedModel } from './loaders'
 import { findLooseParts, splitMesh, splittableMeshes } from './parts'
 import { EXPORTS, download, estimateSize } from './exporters'
 import type { CadCount } from './cad.worker'
@@ -577,7 +578,7 @@ async function toggleExplode() {
 }
 
 /** Finds and splits the model's loose parts (once per model). Resolves true when it has two or more parts. */
-async function separateLooseParts(model: ReturnType<typeof createDemoModel>): Promise<boolean> {
+async function separateLooseParts(model: LoadedModel): Promise<boolean> {
   if (looseState !== 'unknown') return looseState === 'ready'
   if (model.animations.length) {
     toast('Separating parts isn\'t available for animated models.', 'err')
@@ -1045,7 +1046,7 @@ async function openFiles(files: File[], reload = false) {
 }
 
 /** `reload` re-opens the same files (e.g. re-tessellating), so the part keeps its orientation. */
-function showModel(model: ReturnType<typeof createDemoModel>, reload = false) {
+function showModel(model: LoadedModel, reload = false) {
   exportDlgKey?.('escape') // a pending CAD export dialog belongs to the previous model
   const p = PER_MODEL
   const s = viewer.s
@@ -1290,16 +1291,7 @@ window.addEventListener('keydown', (e) => {
 })
 
 // ------------------------------------------------------------------- hero buttons
-document.querySelectorAll<HTMLElement>('[data-action]').forEach((el) =>
-  el.addEventListener('click', () => {
-    if (el.dataset.action === 'open') fileInput.click()
-    if (el.dataset.action === 'demo') {
-      loadMs = 0
-      currentFiles = []
-      showModel(createDemoModel())
-    }
-  }),
-)
+document.querySelectorAll<HTMLElement>('[data-action="open"]').forEach((el) => el.addEventListener('click', () => fileInput.click()))
 
 // ------------------------------------------------------------------- PWA install + file handling
 let installPrompt: (Event & { prompt: () => void }) | null = null
