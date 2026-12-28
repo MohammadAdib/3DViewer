@@ -284,6 +284,13 @@ export class Viewer {
   private clock = new THREE.Clock()
   private tween: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; t: number; dur: number } | null = null
   private hideHelper = false
+  /** CSS px on the right covered by the settings panel: the view centres in the rest (see setInsets). */
+  private insetRight = 0
+  private insetAnim: { from: number; to: number; t: number } | null = null
+  /** Width / height of the part of the view the panel leaves uncovered. */
+  private visibleAspect = 1
+  /** Each part's box from its vertices, in the model's frame, and the part's transform when measured (tightBox). */
+  private partBoxes = new WeakMap<THREE.Object3D, { box: THREE.Box3; at: THREE.Matrix4 }>()
   private wheelBurst: WheelBurst = { kind: null, t: 0 }
   onChange: () => void = () => {}
   onError: (msg: string) => void = () => {}
@@ -407,6 +414,15 @@ export class Viewer {
       if (this.camera === this.ortho) this.updateOrthoFrustum()
       active = true
     }
+    if (this.insetAnim) {
+      const ia = this.insetAnim
+      ia.t = Math.min(1, ia.t + dt / 0.28) // the panel's slide (style.css .panel transition)
+      const k = 1 - Math.pow(1 - ia.t, 3)
+      this.insetRight = ia.from + (ia.to - ia.from) * k
+      if (ia.t >= 1) this.insetAnim = null
+      this.resize()
+      active = true
+    }
     if (this.viewHelper.animating) {
       this.viewHelper.update(dt)
       if (!this.viewHelper.animating) this.controls.update()
@@ -434,10 +450,43 @@ export class Viewer {
     const w = this.container.clientWidth || 1
     const h = this.container.clientHeight || 1
     this.renderer.setSize(w, h)
-    this.persp.aspect = w / h
-    this.persp.updateProjectionMatrix()
+    // With a panel over the right side, render the right-hand part of a view `inset` px wider, so the orbit
+    // centre sits in the middle of what stays visible instead of the middle of the canvas.
+    const inset = Math.min(this.insetRight, w * 0.6)
+    this.visibleAspect = (w - inset) / h
+    this.persp.aspect = (w + inset) / h
+    for (const cam of [this.persp, this.ortho]) {
+      if (inset > 0.5) cam.setViewOffset(w + inset, h, inset, 0, w, h)
+      else cam.clearViewOffset()
+    }
     this.updateOrthoFrustum()
     this.invalidate()
+  }
+
+  /** Tells the viewer how much of its right side a panel covers; the model re-centres in what is left. */
+  setInsets(right: number, animate = true) {
+    const to = Math.max(0, Math.round(right))
+    if (to === (this.insetAnim?.to ?? this.insetRight)) return
+    if (animate) {
+      this.insetAnim = { from: this.insetRight, to, t: 0 }
+    } else {
+      this.insetAnim = null
+      this.insetRight = to
+      this.resize()
+    }
+  }
+
+  /** Renders `fn` with the view centred on the whole canvas, as exports should be, then puts the panel offset back. */
+  private uncovered<T>(fn: () => T): T {
+    const saved = this.insetRight
+    this.insetRight = 0
+    this.resize()
+    try {
+      return fn()
+    } finally {
+      this.insetRight = saved
+      this.resize()
+    }
   }
 
   private updateOrthoFrustum() {
@@ -556,7 +605,7 @@ export class Viewer {
     const measure = () => {
       this.modelRoot.position.set(0, 0, 0)
       this.modelRoot.updateMatrixWorld(true)
-      const box = new THREE.Box3().setFromObject(this.upGroup, precise)
+      const box = precise ? new THREE.Box3().setFromObject(this.upGroup, true) : this.tightBox()
       if (box.isEmpty()) box.set(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1))
       return box
     }
@@ -575,6 +624,40 @@ export class Viewer {
       this.layoutStage()
       this.clearMeasure()
     }
+  }
+
+  /**
+   * The model's box in world space, from each part's actual vertices. three's cheap estimate turns each part's own box,
+   * which is far too big for a part that sits at an angle: models floated above the grid and were framed small. The
+   * vertex boxes are measured once in the model's frame and after that only moved, so explode frames stay cheap.
+   */
+  private tightBox() {
+    const out = new THREE.Box3()
+    const content = this.model?.object
+    if (!content) return out
+    content.updateMatrixWorld(true)
+    const toContent = content.matrixWorld.clone().invert()
+    const m = new THREE.Matrix4()
+    const b = new THREE.Box3()
+    const moved = new THREE.Vector3()
+    content.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined
+      const pos = g?.attributes?.position
+      if (!pos) return
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh || (o as THREE.InstancedMesh).isInstancedMesh || g.morphAttributes.position) {
+        out.union(b.makeEmpty().expandByObject(o, false)) // posed or instanced: the vertices alone don't say where it is
+        return
+      }
+      m.multiplyMatrices(toContent, o.matrixWorld)
+      let part = this.partBoxes.get(o)
+      if (!part || !sameLinear(part.at, m)) {
+        part = { box: vertexBox(pos, m), at: m.clone() }
+        this.partBoxes.set(o, part)
+      }
+      const [e, a] = [m.elements, part.at.elements]
+      out.union(b.copy(part.box).translate(moved.set(e[12] - a[12], e[13] - a[13], e[14] - a[14]))) // moved apart since
+    })
+    return out.isEmpty() ? out : out.applyMatrix4(content.matrixWorld)
   }
 
   /** Sizes ground, grid, shadow camera & clip range to the model. */
@@ -910,10 +993,37 @@ export class Viewer {
     this.flyTo(this.viewDir(v), true)
   }
 
+  /**
+   * How far along `dir` the camera goes for the model's box to fill the uncovered part of the view, less a margin.
+   * A box fits long or flat models much more closely than the bounding sphere.
+   */
+  private fitDistance(dir: THREE.Vector3) {
+    // Fill the space the overlays leave: the top bar and bottom toolbar (~70 px each), a little room beside the
+    // panel, and the panel itself (visibleAspect).
+    const h = this.container.clientHeight || 1
+    const w = this.visibleAspect * h
+    const usable = (px: number, margin: number) => Math.max(px * 0.5, px - 2 * margin) / px
+    const tanY = Math.tan(THREE.MathUtils.degToRad(this.persp.fov) / 2) * usable(h, 72)
+    const tanX = (tanY / usable(h, 72)) * this.visibleAspect * usable(w, 28)
+    const z = dir.clone().normalize()
+    const x = new THREE.Vector3().crossVectors(this.camera.up, z)
+    if (x.lengthSq() < 1e-8) x.set(1, 0, 0)
+    x.normalize()
+    const y = new THREE.Vector3().crossVectors(z, x)
+    const ortho = this.camera === this.ortho
+    const { min, max } = this.bounds
+    const d = new THREE.Vector3()
+    let dist = 0
+    for (let i = 0; i < 8; i++) {
+      d.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).sub(this.center)
+      const depth = ortho ? 0 : d.dot(z) // corners nearer the camera need it further back
+      dist = Math.max(dist, depth + Math.abs(d.dot(x)) / tanX, depth + Math.abs(d.dot(y)) / tanY)
+    }
+    return Math.max(dist, this.radius * 0.5)
+  }
+
   private flyTo(dir: THREE.Vector3, animate: boolean) {
-    const fov = THREE.MathUtils.degToRad(this.persp.fov)
-    const aspect = Math.min(1, this.persp.aspect)
-    const dist = ((this.radius / Math.sin(fov / 2)) * 1.3) / Math.sqrt(aspect)
+    const dist = this.fitDistance(dir)
     const pos = this.center.clone().addScaledVector(dir, dist)
     if (this.camera === this.ortho) {
       this.ortho.zoom = 1
@@ -1214,16 +1324,17 @@ export class Viewer {
     const r = this.renderer
     const prevRatio = r.getPixelRatio()
     r.setPixelRatio(Math.max(2, window.devicePixelRatio))
-    r.setSize(this.container.clientWidth, this.container.clientHeight)
     this.hideHelper = true
-    this.render()
-    const src = r.domElement
     const out = document.createElement('canvas')
-    out.width = src.width
-    out.height = src.height
-    const ctx = out.getContext('2d')!
-    this.bgCss(ctx, out.width, out.height)
-    ctx.drawImage(src, 0, 0)
+    this.uncovered(() => {
+      this.render()
+      const src = r.domElement
+      out.width = src.width
+      out.height = src.height
+      const ctx = out.getContext('2d')!
+      this.bgCss(ctx, out.width, out.height)
+      ctx.drawImage(src, 0, 0)
+    })
     this.hideHelper = false
     r.setPixelRatio(prevRatio)
     this.resize()
@@ -1253,6 +1364,11 @@ export class Viewer {
     this.controls.enabled = false
     this.hideHelper = true
     this.renderer.setAnimationLoop(null)
+    // the video has no panel over it: centre the model in the whole frame while recording
+    const inset = this.insetAnim?.to ?? this.insetRight
+    this.insetAnim = null
+    this.insetRight = 0
+    this.resize()
     rec.start()
     const start = performance.now()
     await new Promise<void>((res) => {
@@ -1278,6 +1394,8 @@ export class Viewer {
     rec.stop()
     await done
     this.camera.position.copy(t).add(off)
+    this.insetRight = inset
+    this.resize()
     this.controls.enabled = true
     this.controls.autoRotate = wasAuto
     this.hideHelper = false
@@ -1435,6 +1553,34 @@ function wheelSource(e: WheelEvent, burst: WheelBurst): 'pad' | 'mouse' {
   else if (wd === -3 * e.deltaY) kind = 'pad' // macOS trackpads in Chrome and Safari
   else kind = wd % 120 === 0 ? 'mouse' : 'pad' // a wheel notch is a multiple of 120 at any display scale
   return (burst.kind = kind)
+}
+
+/** Box of a geometry's vertices under `m`. */
+function vertexBox(pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, m: THREE.Matrix4) {
+  const e = m.elements
+  let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    const y = pos.getY(i)
+    const z = pos.getZ(i)
+    const wx = e[0] * x + e[4] * y + e[8] * z + e[12]
+    const wy = e[1] * x + e[5] * y + e[9] * z + e[13]
+    const wz = e[2] * x + e[6] * y + e[10] * z + e[14]
+    if (wx < x0) x0 = wx
+    if (wx > x1) x1 = wx
+    if (wy < y0) y0 = wy
+    if (wy > y1) y1 = wy
+    if (wz < z0) z0 = wz
+    if (wz > z1) z1 = wz
+  }
+  return x0 > x1 ? new THREE.Box3() : new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1))
+}
+
+/** Same rotation and scale (translation aside). */
+function sameLinear(a: THREE.Matrix4, b: THREE.Matrix4) {
+  const [p, q] = [a.elements, b.elements]
+  const tol = 1e-6 * (Math.abs(p[0]) + Math.abs(p[5]) + Math.abs(p[10]) + 1e-12)
+  return [0, 1, 2, 4, 5, 6, 8, 9, 10].every((i) => Math.abs(p[i] - q[i]) <= tol)
 }
 
 function triCount(g: THREE.BufferGeometry) {

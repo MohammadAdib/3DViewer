@@ -117,6 +117,12 @@ function createWindow() {
     backgroundColor: '#0a0b10',
     show: false,
     autoHideMenuBar: true,
+    // Windows: no system title bar. The page's top bar takes its place and Windows draws its buttons, with snap
+    // layouts, over the page's top right corner (style.css .own-bar). Its height matches the top bar's.
+    ...(process.platform === 'win32' && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#00000000', symbolColor: '#e8ebf2', height: 58 },
+    }),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false },
   })
   // Show the window right away (painted in backgroundColor) rather than after the page's first paint, which

@@ -8,24 +8,32 @@ or install the desktop app for Windows, macOS and Linux.
 **[Download for Windows, macOS, Linux](https://github.com/MohammadAdib/3DViewer/releases/latest)** &nbsp;·&nbsp;
 **[File Explorer thumbnails](#file-explorer-thumbnails-windows)**
 
-![3D Viewer showing a drone model with the lighting panel open](docs/screenshots/hero.jpg)
+![3D Viewer on Windows showing an RTX 4090 circuit board, 5.9 million triangles, with the lighting panel open](docs/screenshots/gpu.jpg)
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/explode.jpg" alt="Model separated into its loose parts and exploded"></td>
-    <td><img src="docs/screenshots/gold.jpg" alt="Rover with the gold material preset"></td>
+    <td><img src="docs/screenshots/gpu_explode.jpg" alt="The RTX 4090 board separated into its 3,077 loose parts"></td>
+    <td><img src="docs/screenshots/car_chrome.jpg" alt="McLaren P1 with the chrome material preset"></td>
   </tr>
   <tr>
     <td align="center"><b>Explode into loose parts</b>, then export each one</td>
     <td align="center"><b>Material presets</b> and custom PBR surfaces</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/xray.jpg" alt="Submarine in X-ray mode"></td>
-    <td><img src="docs/screenshots/chrome.jpg" alt="Plane in chrome under the sunset environment"></td>
+    <td><img src="docs/screenshots/car_xray.jpg" alt="McLaren P1 in X-ray mode"></td>
+    <td><img src="docs/screenshots/a10_sunset.jpg" alt="A-10C under the sunset environment"></td>
   </tr>
   <tr>
     <td align="center"><b>X-ray</b>, normals, wireframe, edges and section cuts</td>
     <td align="center"><b>Six lighting environments</b> with soft shadows</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/car.jpg" alt="McLaren P1 with its original materials"></td>
+    <td><img src="docs/screenshots/grass.jpg" alt="Patch of grass made of 9,437 meshes"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Original materials and textures</b> from glTF, FBX, OBJ and more</td>
+    <td align="center"><b>Big scenes</b>: 9,437 meshes in under a second</td>
   </tr>
 </table>
 
@@ -46,7 +54,7 @@ or install the desktop app for Windows, macOS and Linux.
 - **Linux:** make the AppImage executable (`chmod +x`) and run it. If it doesn't start on a recent Ubuntu,
   install `libfuse2` (`libfuse2t64` on 24.04 and later).
 
-The desktop app checks for updates when it starts. If no model is open, it installs the update right away;
+On Windows the app's top bar is also the window's title bar. The desktop app checks for updates when it starts. If no model is open, it installs the update right away;
 otherwise it asks, or installs when you quit. Unsigned Mac builds can't update themselves, so on a Mac it
 shows a link to the new version instead.
 
@@ -116,6 +124,14 @@ npm --prefix electron run smoke # launch the packaged app on a test model
 To release, bump `version` in `electron/package.json` and push a matching tag (`v1.2.3`).
 `.github/workflows/desktop.yml` builds Windows, macOS and Linux and opens each packaged app on a test model.
 It publishes the release only if all three pass, and installed apps update from that release.
+
+Screenshot models, from Sketchfab: [PCB NVIDIA RTX 4090 Graphic Card](https://sketchfab.com/3d-models/pcb-nvidia-rtx-4090-graphic-card-0eeef36c440f44f586501532dd61bba0)
+by [damongraphics](https://sketchfab.com/damongraphics) and
+[A-10C with GBU-39 SDB](https://sketchfab.com/3d-models/a-10c-with-gbu-39-sdb-254f519c80b64416b79dab6d67dfcc31)
+by [Jeyhun1985](https://sketchfab.com/Jeyhun1985), both [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) and shown as rendered in 3D Viewer;
+[AC - Mclaren P1](https://sketchfab.com/3d-models/ac-mclaren-p1-free-747cedadc302451db61deafc85941395) by [Meshava](https://sketchfab.com/7093)
+and [Patch of Grass](https://sketchfab.com/3d-models/patch-of-grass-74d524a8fb4246fe9aaac63bcd5dec58) by
+[assetfactory](https://sketchfab.com/assetfactory), under the Sketchfab Standard license.
 
 Built with [three.js](https://threejs.org), [occt-import-js](https://github.com/kovacsv/occt-import-js),
 [vite-plugin-pwa](https://vite-pwa-org.netlify.app) and [Electron](https://www.electronjs.org).

@@ -908,7 +908,17 @@ function togglePanel(force?: boolean) {
   panelOpen = force ?? !panelOpen
   panel.classList.toggle('closed', !panelOpen)
   panelBtn.classList.toggle('on', panelOpen)
+  syncInsets()
 }
+
+// On wide screens the panel covers the stage's right side (on narrow ones it's a bottom sheet): keep the
+// model centred in the rest. Read from CSS, as the panel has no layout while no model is open.
+const wideLayout = matchMedia('(min-width: 761px)')
+function syncInsets(animate = true) {
+  const cs = getComputedStyle(panel)
+  viewer.setInsets(panelOpen && wideLayout.matches ? parseFloat(cs.width) + parseFloat(cs.right) : 0, animate)
+}
+wideLayout.addEventListener('change', () => syncInsets(false))
 
 // ------------------------------------------------------------------- overlays
 const drop = h('div', { class: 'drop' }, h('div', {}, 'Drop to open'))
@@ -1413,5 +1423,6 @@ try {
 } catch { /* ignore */ }
 selectTab(Math.min(tab, tabs.length - 1))
 togglePanel(panelOpen)
+syncInsets(false)
 toggleStats(statsOpen)
 sync()

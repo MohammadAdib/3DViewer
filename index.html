@@ -13,6 +13,13 @@
     <meta property="og:title" content="3D Viewer" />
     <meta property="og:description" content="Open STL, STEP, IGES, glTF, OBJ, FBX, 3MF and more in your browser. Export to STL, OBJ, GLB." />
     <script>
+      // Desktop app on Windows: the page draws the window's title bar (`own-bar`, see style.css)
+      ;(() => {
+        const wco = navigator.windowControlsOverlay
+        const sync = () => document.documentElement.classList.toggle('own-bar', !!wco?.visible)
+        sync()
+        wco?.addEventListener('geometrychange', sync)
+      })()
       // Launched with a file (desktop app, "Open with" on the installed web app, ?url=): show a spinner
       // instead of the home screen from the first paint. main.ts ends this once the model loads or fails.
       ;(() => {
