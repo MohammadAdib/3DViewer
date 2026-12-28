@@ -20,6 +20,10 @@
         sync()
         wco?.addEventListener('geometrychange', sync)
       })()
+      // The home screen makes room for the Recent list (main.ts) before it loads, so nothing shifts
+      try {
+        if (localStorage.getItem('viewer3d.recents')) document.documentElement.classList.add('has-recents')
+      } catch {}
       // Launched with a file (desktop app, "Open with" on the installed web app, ?url=): show a spinner
       // instead of the home screen from the first paint. main.ts ends this once the model loads or fails.
       ;(() => {

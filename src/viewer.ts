@@ -1342,6 +1342,40 @@ export class Viewer {
     if (blob) download(blob, `${name}.png`)
   }
 
+  /** A small picture of the model as it's framed now (for the recent files list), cropped close around it. */
+  async thumbnail(w = 240, h = 150): Promise<Blob | null> {
+    if (!this.model) return null
+    this.hideHelper = true
+    this.render()
+    this.hideHelper = false
+    const src = this.renderer.domElement
+    // the model's box on screen, in canvas pixels
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    const { min, max } = this.bounds
+    const v = new THREE.Vector3()
+    for (let i = 0; i < 8; i++) {
+      v.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).project(this.camera)
+      const px = ((v.x + 1) / 2) * src.width
+      const py = ((1 - v.y) / 2) * src.height
+      x0 = Math.min(x0, px), x1 = Math.max(x1, px), y0 = Math.min(y0, py), y1 = Math.max(y1, py)
+    }
+    // a w:h window around it with a little room, kept on the canvas when the model is smaller than that
+    const aspect = w / h
+    let cw = Math.max(x1 - x0, (y1 - y0) * aspect) * 1.04
+    cw = Math.min(Math.max(cw, 1), src.width, src.height * aspect)
+    const ch = cw / aspect
+    const cx = Math.min(Math.max((x0 + x1) / 2 - cw / 2, 0), src.width - cw)
+    const cy = Math.min(Math.max((y0 + y1) / 2 - ch / 2, 0), src.height - ch)
+    const out = document.createElement('canvas')
+    out.width = w
+    out.height = h
+    const ctx = out.getContext('2d')!
+    this.bgCss(ctx, w, h)
+    ctx.drawImage(src, cx, cy, cw, ch, 0, 0, w, h)
+    this.invalidate()
+    return new Promise((res) => out.toBlob(res, 'image/webp', 0.82))
+  }
+
   /** Records a 360° turntable around the model and downloads it as a video. */
   async recordTurntable(name: string, seconds = 6, onProgress?: (p: number) => void) {
     const src = this.renderer.domElement

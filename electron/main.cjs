@@ -76,7 +76,13 @@ function start() {
     flushPaths()
     if (updateState) win.webContents.send('desktop:update', updateState)
   })
-  ipcMain.on('desktop:restart-to-update', () => require('electron-updater').autoUpdater.quitAndInstall(true, true))
+  // Not silent, so the installer's progress shows while the window is gone; it reopens the app when done.
+  ipcMain.handle('desktop:open-path', (e, p) => {
+    if (e.sender !== win?.webContents || typeof p !== 'string' || !isModel(p) || !fs.existsSync(p)) return false
+    openPaths([p])
+    return true
+  })
+  ipcMain.on('desktop:restart-to-update', () => require('electron-updater').autoUpdater.quitAndInstall(false, true))
   createWindow()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
   if (smoke) runSmokeTest()
@@ -188,7 +194,7 @@ async function flushPaths() {
   pendingPaths = []
   try {
     const files = await Promise.all([next, ...sidecars(next)].map(async (p) => ({ name: path.basename(p), data: await fs.promises.readFile(p) })))
-    win?.webContents.send('desktop:open-files', files)
+    win?.webContents.send('desktop:open-files', files, undefined, next)
   } catch (err) {
     console.error('open failed', err)
     win?.webContents.send('desktop:open-files', [], `Couldn't open ${path.basename(next)}: ${err.code ?? err.message}`)
@@ -251,8 +257,8 @@ function sidecars(file) {
 
 // ------------------------------------------------------------------ updates
 /**
- * Checks GitHub Releases at launch and downloads in the background. The page decides when to
- * restart (right away if nothing is open, otherwise it asks); a skipped update installs on quit.
+ * Checks GitHub Releases at launch and downloads in the background. The page then asks whether to
+ * restart and update now; one that's put off installs (silently) when the app is closed.
  */
 function checkForUpdates() {
   if (!app.isPackaged) return

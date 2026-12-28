@@ -54,8 +54,8 @@ or install the desktop app for Windows, macOS and Linux.
 - **Linux:** make the AppImage executable (`chmod +x`) and run it. If it doesn't start on a recent Ubuntu,
   install `libfuse2` (`libfuse2t64` on 24.04 and later).
 
-On Windows the app's top bar is also the window's title bar. The desktop app checks for updates when it starts. If no model is open, it installs the update right away;
-otherwise it asks, or installs when you quit. Unsigned Mac builds can't update themselves, so on a Mac it
+On Windows the app's top bar is also the window's title bar. The desktop app checks for updates when it starts and downloads them in the background, then asks
+whether to restart and update now. If you choose Later, the update installs when you close the app. Unsigned Mac builds can't update themselves, so on a Mac it
 shows a link to the new version instead.
 
 You can also install the web version from your browser (the install button at the top right). Once installed,
@@ -88,6 +88,8 @@ next to the model automatically.
 - **Mesh check and repair:** finds holes, non-manifold edges, flipped normals and more, then fixes them for printing
 - **Measuring and info:** point-to-point measuring, model stats, bounding-box dimensions, animation playback
 - **Capture:** hi-res PNG screenshots and 360° turntable video
+- **Recent files:** the home screen lists the models you've opened, with a preview of each, to open again in a click
+  (desktop app, Chrome and Edge; the list keeps where each file is, not a copy of it)
 - `?url=<model-url>` opens a remote model
 
 Press <kbd>?</kbd> in the app for keyboard shortcuts.

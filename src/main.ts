@@ -10,27 +10,34 @@ import type { CadCount } from './cad.worker'
 import type { ExportFormat } from './exporters'
 import { DEFAULT_REPAIR, MAX_TRIANGLES, PRINT_FORMATS, analyzeMesh, gatherTriangles, issueCount, repairMesh as runRepair, repairedModel } from './health'
 import type { IssueOverlay, MeshReport, RepairOptions } from './health'
+import * as recents from './recents'
+import type { Recent, Source } from './recents'
 
 /** Present when running inside the desktop app (electron/preload.cjs). */
 interface Desktop {
   platform: string
-  onOpenFiles(cb: (files: { name: string; data: Uint8Array<ArrayBuffer> }[], error?: string) => void): void
+  onOpenFiles(cb: (files: { name: string; data: Uint8Array<ArrayBuffer> }[], error?: string, path?: string) => void): void
+  /** Where a picked or dropped file is on disk ('' for files made in the page). */
+  pathFor(file: File): string
+  /** Opens a model (with its sidecar files) by path, like a double-click; false if it isn't there any more. */
+  openPath(path: string): Promise<boolean>
   onUpdate(cb: (u: { state: 'ready' | 'available'; version: string; url?: string }) => void): void
   ready(): void
   restartToUpdate(): void
 }
 const desktop = (window as { desktop?: Desktop }).desktop
 
-// Updates never reload on their own: with nothing open they apply at once, otherwise the user picks when.
+// The web app reloads into an update at once if nothing is open (no different from opening it again);
+// otherwise, and always in the desktop app, where updating closes and reopens the window, the user picks when.
 // One that's put off still lands: the web app picks it up next time it opens, the desktop app installs it on quit.
-function offerUpdate(text: string, label: string, apply: () => void, applyIfIdle = true) {
+function offerUpdate(text: string, label: string, apply: () => void, { applyIfIdle = false, later = '' } = {}) {
   if (applyIfIdle && !viewer.model && !loading.classList.contains('show')) return apply()
   const note = h(
     'div',
     { class: 'toast glass update' },
     h('span', {}, text),
-    h('button', { class: 'btn', onclick: () => (note.remove(), apply()) }, label),
-    h('button', { class: 'btn ghost', onclick: () => note.remove() }, 'Later'),
+    h('button', { class: 'btn primary', onclick: () => (note.remove(), apply()) }, label),
+    h('button', { class: 'btn ghost', onclick: () => (note.remove(), later && toast(later, 'ok', 5000)) }, 'Later'),
   )
   toasts.append(note)
 }
@@ -38,7 +45,7 @@ function offerUpdate(text: string, label: string, apply: () => void, applyIfIdle
 // The desktop app serves its own copy of the site and updates through GitHub Releases instead.
 const updateSW = desktop
   ? null
-  : registerSW({ immediate: true, onNeedRefresh: () => offerUpdate('A new version is ready.', 'Reload', () => updateSW?.(true)) })
+  : registerSW({ immediate: true, onNeedRefresh: () => offerUpdate('A new version is ready.', 'Reload', () => updateSW?.(true), { applyIfIdle: true }) })
 
 // ------------------------------------------------------------------- helpers
 type Attrs = Record<string, any>
@@ -189,6 +196,18 @@ fileInput.addEventListener('change', () => {
   if (fileInput.files?.length) openFiles([...fileInput.files])
   fileInput.value = ''
 })
+/** The Open dialog. Browsers that can hand out file handles get them, so the file can be reopened from Recent. */
+async function pickFiles() {
+  const picker = (window as any).showOpenFilePicker
+  if (desktop || !picker) return fileInput.click()
+  try {
+    const exts = ACCEPT.split(',')
+    const handles: FileSystemFileHandle[] = await picker({ id: 'models', multiple: true, types: [{ description: '3D models', accept: { 'application/octet-stream': exts } }] })
+    openFiles(await Promise.all(handles.map((f) => f.getFile())), false, { kind: 'handles', handles })
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') fileInput.click() // e.g. blocked in an iframe
+  }
+}
 
 const titleEl = h('span', { class: 'title' }, '3D Viewer')
 const badgeEl = h('span', { class: 'badge' })
@@ -235,7 +254,7 @@ const topbar = h(
   h(
     'div',
     { class: 'toolbar glass' },
-    btn('open', 'Open file (O)', () => fileInput.click()),
+    btn('open', 'Open file (O)', () => pickFiles()),
     installBtn,
     btn('help', 'Shortcuts (?)', () => help.classList.add('show'), 'hide-sm'),
     btn('full', 'Fullscreen', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()), 'hide-sm'),
@@ -912,11 +931,14 @@ function togglePanel(force?: boolean) {
 }
 
 // On wide screens the panel covers the stage's right side (on narrow ones it's a bottom sheet): keep the
-// model centred in the rest. Read from CSS, as the panel has no layout while no model is open.
+// model centred in the rest. On the home screen the Recent list takes the panel's place, if it has anything.
+// Read from CSS, as neither has layout while hidden.
 const wideLayout = matchMedia('(min-width: 761px)')
 function syncInsets(animate = true) {
-  const cs = getComputedStyle(panel)
-  viewer.setInsets(panelOpen && wideLayout.matches ? parseFloat(cs.width) + parseFloat(cs.right) : 0, animate)
+  const home = !document.body.classList.contains('has-model') && !document.documentElement.classList.contains('opening')
+  const side = home ? (document.documentElement.classList.contains('has-recents') ? recentsEl : null) : panelOpen ? panel : null
+  const cs = side && wideLayout.matches ? getComputedStyle(side) : null
+  viewer.setInsets(cs ? parseFloat(cs.width) + parseFloat(cs.right) : 0, animate)
 }
 wideLayout.addEventListener('change', () => syncInsets(false))
 
@@ -928,6 +950,116 @@ const loading = h('div', { class: 'loading' }, h('div', { class: 'box glass' }, 
 const toasts = h('div', { class: 'toasts' })
 const measureHint = h('div', { class: 'measure-hint glass' }, 'Click two points on the model to measure · Esc to exit')
 const recBadge = h('div', { class: 'rec glass' }, h('i'), h('span', {}, 'Recording turntable…'))
+
+// ------------------------------------------------------------------- recent files (home screen)
+const recentList = h('div', { class: 'recent-list' })
+const recentsEl = h(
+  'aside',
+  { class: 'recents glass', 'aria-label': 'Recent files' },
+  h('div', { class: 'recents-head' }, h('span', {}, 'Recent'), h('button', { class: 'btn ghost', onclick: () => recents.clear().then(renderRecents) }, 'Clear')),
+  recentList,
+)
+let thumbUrls: string[] = []
+
+async function renderRecents() {
+  const items = await recents.list()
+  thumbUrls.forEach((u) => URL.revokeObjectURL(u))
+  thumbUrls = []
+  recentList.replaceChildren(...items.map(recentItem))
+  document.documentElement.classList.toggle('has-recents', items.length > 0)
+  syncInsets()
+}
+
+function recentItem(r: Recent) {
+  let pic: HTMLElement
+  if (r.thumb) {
+    const url = URL.createObjectURL(r.thumb)
+    thumbUrls.push(url)
+    pic = h('img', { src: url, alt: '' })
+  } else {
+    pic = h('div', { class: 'ph', html: icon('cube') })
+  }
+  const s = r.source
+  return h(
+    'div',
+    {
+      class: 'recent',
+      role: 'button',
+      tabindex: '0',
+      title: s.kind === 'path' ? s.path : s.kind === 'url' ? s.url : r.name,
+      onclick: () => reopen(r),
+      onkeydown: (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), reopen(r)),
+    },
+    pic,
+    h('div', { class: 'meta' }, h('div', { class: 'name' }, r.name), h('div', { class: 'sub' }, `${r.format} · ${fmtBytes(r.size)} · ${ago(r.openedAt)}`)),
+    h('button', {
+      class: 'x',
+      title: 'Remove from list',
+      'aria-label': `Remove ${r.name} from the list`,
+      html: icon('close'),
+      onclick: (e: MouseEvent) => {
+        e.stopPropagation()
+        recents.remove(r.id).then(renderRecents)
+      },
+    }),
+  )
+}
+
+function ago(t: number) {
+  const s = (Date.now() - t) / 1000
+  if (s < 60) return 'just now'
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+  if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute')
+  if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour')
+  if (s < 7 * 86400) return rtf.format(-Math.round(s / 86400), 'day')
+  const d = new Date(t)
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) })
+}
+
+async function reopen(r: Recent) {
+  const s = r.source
+  const gone = () => {
+    toast(`Can't find ${r.name}. It may have been moved or deleted.`, 'err', 5000)
+    recents.remove(r.id).then(renderRecents)
+  }
+  if (s.kind === 'url') return openUrl(s.url)
+  if (s.kind === 'path') {
+    // the desktop app reads it (with its .mtl / textures / .bin) and sends it back as if double-clicked
+    launching = true
+    root.classList.add('opening')
+    loadingFile.textContent = r.name
+    loadingMsg.textContent = 'Opening…'
+    loading.classList.add('show')
+    if (!(await desktop?.openPath(s.path))) {
+      cancelLaunch()
+      gone()
+    }
+    return
+  }
+  try {
+    const files = await recents.filesFrom(s.handles)
+    if (files) openFiles(files, false, s)
+  } catch (e) {
+    if ((e as Error).name === 'NotFoundError') gone()
+    else toast(`Couldn't open ${r.name}: ${(e as Error).message}`, 'err', 5000)
+  }
+}
+
+/** Adds a model that just opened to the Recent list, with a picture of it. */
+async function remember(model: LoadedModel, primary: File, source?: Source) {
+  const path = desktop?.pathFor(primary)
+  const src: Source | undefined = source ?? (path ? { kind: 'path', path } : undefined)
+  if (!src) return // e.g. pasted, or dropped in a browser without file handles: nothing to reopen it from
+  await new Promise(requestAnimationFrame)
+  if (viewer.model !== model) return
+  try {
+    const thumb = await viewer.thumbnail().catch(() => null)
+    await recents.add({ name: model.name, format: model.format, size: primary.size, openedAt: Date.now(), thumb, source: src })
+    renderRecents()
+  } catch (e) {
+    console.warn('Could not save to recent files', e)
+  }
+}
 
 const KEYS: [string, string][] = [
   ['O', 'Open file'], ['F', 'Fit view'], ['1–6', 'Front/Back/Left/Right/Top/Bottom'], ['0', 'Isometric'],
@@ -1032,7 +1164,7 @@ function askCadExportQuality(fmt: ExportFormat, file: File, perPart = false): Pr
   })
 }
 
-app.append(topbar, stats, doctor, dock, panel, drop, loading, toasts, measureHint, recBadge, help, exportDlg, fileInput)
+app.append(topbar, stats, doctor, dock, panel, recentsEl, drop, loading, toasts, measureHint, recBadge, help, exportDlg, fileInput)
 
 function toast(msg: string, kind: 'ok' | 'err' | '' = '', ms = 3500) {
   const t = h('div', { class: `toast glass ${kind}` }, msg)
@@ -1057,13 +1189,16 @@ function cancelLaunch() {
   launching = false
   loading.classList.remove('show')
   root.classList.remove('opening')
+  syncInsets()
 }
 
-async function openFiles(files: File[], reload = false) {
+/** `source` says how to open the files again, for the Recent list; in the desktop app a picked file's path does. */
+async function openFiles(files: File[], reload = false, source?: Source) {
   if (!files.length) return
   launching = false
   opens++
   root.classList.add('opening')
+  syncInsets()
   const primary = files.find((f) => extOf(f.name) in FORMATS) ?? files[0]
   loadingFile.textContent = primary.name
   loadingMsg.textContent = 'Opening…'
@@ -1074,6 +1209,7 @@ async function openFiles(files: File[], reload = false) {
     loadMs = performance.now() - t0
     currentFiles = files
     showModel(model, reload)
+    if (!reload) remember(model, primary, source)
     if (isPrintFormat() || doctorOpen) checkMesh(isPrintFormat())
     toast(`Loaded ${model.name} in ${loadMs < 1000 ? loadMs.toFixed(0) + ' ms' : (loadMs / 1000).toFixed(2) + ' s'}`, 'ok', 2200)
   } catch (err) {
@@ -1083,6 +1219,7 @@ async function openFiles(files: File[], reload = false) {
     if (--opens === 0) {
       loading.classList.remove('show')
       root.classList.remove('opening')
+      syncInsets()
     }
   }
 }
@@ -1257,8 +1394,12 @@ window.addEventListener('drop', async (e) => {
   e.preventDefault()
   dragDepth = 0
   drop.classList.remove('show')
-  const files = await filesFromDrop(e.dataTransfer!)
-  openFiles(files)
+  const dt = e.dataTransfer!
+  // Handles (for reopening from Recent) are only available while the event runs, so ask before any await.
+  const handles = desktop ? [] : [...dt.items].map((i) => i.kind === 'file' && (i as any).getAsFileSystemHandle?.()).filter(Boolean)
+  const files = await filesFromDrop(dt)
+  const got = (await Promise.all(handles).catch(() => [])).filter(Boolean) as FileSystemHandle[]
+  openFiles(files, false, got.length && got.length === handles.length ? { kind: 'handles', handles: got } : undefined)
 })
 
 /** Collects files from a drop, recursing into dropped folders (e.g. a glTF with textures). */
@@ -1295,7 +1436,7 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
       e.preventDefault()
-      fileInput.click()
+      pickFiles()
     }
     return
   }
@@ -1307,7 +1448,7 @@ window.addEventListener('keydown', (e) => {
   }
   const hasModel = !!viewer.model
   const viewKeys: Record<string, ViewName> = { '1': 'front', '2': 'back', '3': 'left', '4': 'right', '5': 'top', '6': 'bottom', '0': 'iso' }
-  if (k === 'o') fileInput.click()
+  if (k === 'o') pickFiles()
   else if (k === '?' || (k === '/' && e.shiftKey)) help.classList.toggle('show')
   else if (k === 'escape') {
     help.classList.remove('show')
@@ -1333,7 +1474,7 @@ window.addEventListener('keydown', (e) => {
 })
 
 // ------------------------------------------------------------------- hero buttons
-document.querySelectorAll<HTMLElement>('[data-action="open"]').forEach((el) => el.addEventListener('click', () => fileInput.click()))
+document.querySelectorAll<HTMLElement>('[data-action="open"]').forEach((el) => el.addEventListener('click', () => pickFiles()))
 
 // Windows: offer the File Explorer thumbnail add-on (windows-thumbnails/) on the home page
 const isWindows = /Windows/i.test((navigator as any).userAgentData?.platform ?? navigator.userAgent)
@@ -1359,45 +1500,47 @@ if (lq?.setConsumer) {
   lq.setConsumer(async (params: { files: FileSystemFileHandle[] }) => {
     if (!params.files?.length) return cancelLaunch()
     const files = await Promise.all(params.files.map((f) => f.getFile()))
-    openFiles(files)
+    openFiles(files, false, { kind: 'handles', handles: params.files })
   })
 }
 
 // Desktop app: files opened from the OS (with their .mtl / textures / .bin), and downloaded updates.
 if (desktop) {
-  desktop.onOpenFiles((files, error) => {
+  desktop.onOpenFiles((files, error, path) => {
     if (error) {
       toast(error, 'err', 6000)
       cancelLaunch()
     }
-    openFiles(files.map((f) => new File([f.data], f.name)))
+    openFiles(files.map((f) => new File([f.data], f.name)), false, path ? { kind: 'path', path } : undefined)
   })
   desktop.onUpdate((u) => {
-    if (u.state === 'ready') offerUpdate(`Version ${u.version} is ready.`, 'Restart', () => desktop.restartToUpdate())
-    else if (u.url) offerUpdate(`Version ${u.version} is available.`, 'Download', () => window.open(u.url, '_blank'), false)
+    if (u.state === 'ready')
+      offerUpdate(`Version ${u.version} is ready to install.`, 'Restart and update', () => desktop.restartToUpdate(), {
+        later: 'It will install when you close 3D Viewer.',
+      })
+    else if (u.url) offerUpdate(`Version ${u.version} is available.`, 'Download', () => window.open(u.url, '_blank'))
   })
   desktop.ready()
 }
 
 // ?url=https://example.com/model.stl
-const urlParam = new URLSearchParams(location.search).get('url')
-if (urlParam) {
-  ;(async () => {
-    loadingFile.textContent = urlParam.split('/').pop() ?? 'model'
-    loadingMsg.textContent = 'Downloading…'
-    loading.classList.add('show')
-    try {
-      const res = await fetch(urlParam)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const name = decodeURIComponent(new URL(urlParam, location.href).pathname.split('/').pop() || 'model.glb')
-      openFiles([new File([await res.blob()], name)])
-    } catch (e) {
-      loading.classList.remove('show')
-      cancelLaunch()
-      toast(`Could not fetch model: ${(e as Error).message}`, 'err', 6000)
-    }
-  })()
+async function openUrl(url: string) {
+  loadingFile.textContent = url.split('/').pop() ?? 'model'
+  loadingMsg.textContent = 'Downloading…'
+  loading.classList.add('show')
+  try {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'model.glb')
+    openFiles([new File([await res.blob()], name)], false, { kind: 'url', url })
+  } catch (e) {
+    loading.classList.remove('show')
+    cancelLaunch()
+    toast(`Could not fetch model: ${(e as Error).message}`, 'err', 6000)
+  }
 }
+const urlParam = new URLSearchParams(location.search).get('url')
+if (urlParam) openUrl(urlParam)
 
 // ------------------------------------------------------------------- init
 // Launched with a file: swap index.html's stand-in spinner for the real one until the file arrives.
@@ -1424,5 +1567,6 @@ try {
 selectTab(Math.min(tab, tabs.length - 1))
 togglePanel(panelOpen)
 syncInsets(false)
+renderRecents()
 toggleStats(statsOpen)
 sync()
