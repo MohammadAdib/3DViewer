@@ -1,0 +1,17 @@
+[package]
+name = "setup"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "3DViewer-Thumbnails-Setup"
+path = "src/main.rs"
+
+[dependencies]
+windows.workspace = true
+windows-core.workspace = true
+
+[build-dependencies]
+embed-resource = "3"

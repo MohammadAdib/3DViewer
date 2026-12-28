@@ -1293,6 +1293,10 @@ window.addEventListener('keydown', (e) => {
 // ------------------------------------------------------------------- hero buttons
 document.querySelectorAll<HTMLElement>('[data-action="open"]').forEach((el) => el.addEventListener('click', () => fileInput.click()))
 
+// Windows: offer the File Explorer thumbnail add-on (windows-thumbnails/) on the home page
+const isWindows = /Windows/i.test((navigator as any).userAgentData?.platform ?? navigator.userAgent)
+document.querySelectorAll<HTMLElement>('.hero-win').forEach((el) => (el.hidden = !isWindows))
+
 // ------------------------------------------------------------------- PWA install + file handling
 let installPrompt: (Event & { prompt: () => void }) | null = null
 const runningInstalled = () =>
