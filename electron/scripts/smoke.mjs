@@ -30,7 +30,14 @@ if (!fs.existsSync(exe)) {
   console.error(`packaged app not found: ${exe}`)
   process.exit(1)
 }
-const args = [model, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])]
+// Linux CI runners have no GPU, and Chromium won't make a WebGL context on Xvfb's Mesa, so use
+// its software renderer there (SMOKE_SOFTWARE_GL=1 forces it on other OSes too).
+const softwareGL = process.platform === 'linux' || process.env.SMOKE_SOFTWARE_GL === '1'
+const args = [
+  model,
+  ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+  ...(softwareGL ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : []),
+]
 const run = spawnSync(exe, args, { env: { ...process.env, VIEWER_SMOKE: out }, timeout: 150_000, stdio: 'inherit' })
 
 let report = null
