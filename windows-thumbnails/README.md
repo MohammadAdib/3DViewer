@@ -7,13 +7,17 @@ Supported: **STL** (binary and ASCII), **OBJ**, **PLY** (with vertex/face colour
 (including PrusaSlicer / Orca / Bambu projects and colours) and **GLB** (including
 meshopt-compressed and quantised files; Draco-compressed parts are skipped).
 
+![Thumbnails drawn by the add-on](../docs/screenshots/thumbnails.png)
+
 A web app can't do this on its own: Explorer only takes previews from native thumbnail
 handlers, so this is a separate, optional download.
 
 ## Install
 
-Download `3DViewer-Thumbnails-Setup.exe` from the
-[latest release](https://github.com/MohammadAdib/3DViewer/releases/latest) and run it.
+The [3D Viewer desktop app](../README.md#download) installer for Windows sets this up for you. To install it on
+its own, download
+[`3DViewer-Thumbnails-Setup.exe`](https://github.com/MohammadAdib/3DViewer/releases/latest/download/3DViewer-Thumbnails-Setup.exe)
+and run it.
 
 - Installs for your Windows account only, no admin rights needed
   (`%LOCALAPPDATA%\Programs\3D Viewer Thumbnails`).
@@ -46,4 +50,6 @@ cargo run --release --example render -- model.stl out.png 256
 cargo run --release --example comtest -- target\release\viewer3d_thumbs.dll model.stl out.png
 ```
 
-Releases are built by `.github/workflows/thumbnails.yml` when a `thumbnails-v*` tag is pushed.
+Pushing a `thumbnails-v*` tag builds and publishes a standalone release (`.github/workflows/thumbnails.yml`).
+Those releases aren't marked *latest*, because the desktop app updates from the latest release. Every desktop
+release builds and attaches `3DViewer-Thumbnails-Setup.exe` too, so the `releases/latest/download/` link always works.
