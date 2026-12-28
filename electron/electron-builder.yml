@@ -1,0 +1,75 @@
+# Desktop builds of the web app (../dist), published to GitHub Releases, which is also the update feed.
+appId: com.mohammadadib.viewer3d
+productName: 3D Viewer
+copyright: Copyright © 2026 Mohammad Adib
+directories:
+  output: release
+  buildResources: build
+files:
+  - main.cjs
+  - preload.cjs
+  - package.json
+extraResources:
+  - from: ../dist
+    to: web
+
+publish:
+  provider: github
+  owner: MohammadAdib
+  repo: 3DViewer
+  releaseType: draft # the workflow publishes it once every platform has uploaded
+
+# Registered as a viewer only: never takes over a file type the user already opens elsewhere.
+fileAssociations:
+  - { ext: stl, name: STL model, role: Viewer, icon: file, mimeType: model/stl }
+  - { ext: [step, stp], name: STEP model, role: Viewer, icon: file, mimeType: model/step }
+  - { ext: [iges, igs], name: IGES model, role: Viewer, icon: file, mimeType: model/iges }
+  - { ext: [brep, brp], name: BREP model, role: Viewer, icon: file }
+  - { ext: obj, name: OBJ model, role: Viewer, icon: file, mimeType: model/obj }
+  - { ext: 3mf, name: 3MF model, role: Viewer, icon: file, mimeType: model/3mf }
+  - { ext: glb, name: glTF binary model, role: Viewer, icon: file, mimeType: model/gltf-binary }
+  - { ext: gltf, name: glTF model, role: Viewer, icon: file, mimeType: model/gltf+json }
+  - { ext: fbx, name: FBX model, role: Viewer, icon: file }
+  - { ext: ply, name: PLY model, role: Viewer, icon: file }
+  - { ext: dae, name: Collada model, role: Viewer, icon: file, mimeType: model/vnd.collada+xml }
+  - { ext: 3ds, name: 3DS model, role: Viewer, icon: file }
+  - { ext: amf, name: AMF model, role: Viewer, icon: file }
+  - { ext: [wrl, vrml], name: VRML model, role: Viewer, icon: file, mimeType: model/vrml }
+  - { ext: usdz, name: USDZ model, role: Viewer, icon: file, mimeType: model/vnd.usdz+zip }
+  - { ext: pcd, name: Point cloud, role: Viewer, icon: file }
+
+win:
+  icon: build/icon.ico
+  target: nsis
+  # File Explorer thumbnails (windows-thumbnails/); installed by build/installer.nsh
+  extraResources:
+    - from: ../windows-thumbnails/dist/3DViewer-Thumbnails-Setup.exe
+      to: thumbnails/3DViewer-Thumbnails-Setup.exe
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: 3DViewer-Setup-${version}.${ext}
+  shortcutName: 3D Viewer
+  include: build/installer.nsh
+
+mac:
+  icon: build/icon-mac.png
+  category: public.app-category.graphics-design
+  target:
+    - { target: dmg, arch: [arm64, x64] }
+    - { target: zip, arch: [arm64, x64] } # the zip is what updates download
+  # Not signed with an Apple Developer ID yet: ad-hoc sign so Apple Silicon will run it.
+  # To sign and notarize, set identity to your "Developer ID Application" name (or CSC_LINK in CI),
+  # turn hardenedRuntime back on, set MAC_SIGNED = true in main.cjs.
+  identity: "-"
+  hardenedRuntime: false
+dmg:
+  artifactName: 3DViewer-${version}-${arch}.${ext}
+
+linux:
+  icon: build/icon.png
+  category: Graphics
+  executableName: 3d-viewer
+  target: AppImage # the format that can update itself
+appImage:
+  artifactName: 3DViewer-${version}-${arch}.${ext}

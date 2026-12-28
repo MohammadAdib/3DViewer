@@ -1,7 +1,8 @@
 name: Windows thumbnails
 
-# Builds the File Explorer thumbnail add-on. Pushing a `thumbnails-v*` tag publishes it as a
-# release, which the app links to via releases/latest/download/3DViewer-Thumbnails-Setup.exe.
+# Builds the File Explorer thumbnail add-on. Pushing a `thumbnails-v*` tag publishes it as a release.
+# It isn't marked "latest": desktop app releases are (installed apps update from them), and each one
+# also carries the add-on, so the site's releases/latest/download/3DViewer-Thumbnails-Setup.exe link holds.
 on:
   push:
     tags: ['thumbnails-v*']
@@ -36,6 +37,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/3DViewer-Thumbnails-Setup.exe `
+          gh release create "${{ github.ref_name }}" dist/3DViewer-Thumbnails-Setup.exe --latest=false `
             --title "File Explorer thumbnails ${{ github.ref_name }}" `
             --notes "Shows previews of STL, OBJ, PLY, 3MF and GLB files in Windows File Explorer. Run 3DViewer-Thumbnails-Setup.exe; it installs for your account only (no admin rights) and can be removed from Settings > Apps."

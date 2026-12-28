@@ -1,0 +1,23 @@
+{
+  "name": "3d-viewer-desktop",
+  "productName": "3D Viewer",
+  "version": "1.0.0",
+  "description": "Fast 3D model viewer & converter (STL, STEP, IGES, glTF, OBJ, FBX, 3MF, PLY...)",
+  "author": "Mohammad Adib",
+  "homepage": "https://mohammadadib.github.io/3DViewer/",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir --publish never",
+    "dist": "electron-builder --publish never",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

@@ -11,22 +11,34 @@ import type { ExportFormat } from './exporters'
 import { DEFAULT_REPAIR, MAX_TRIANGLES, PRINT_FORMATS, analyzeMesh, gatherTriangles, issueCount, repairMesh as runRepair, repairedModel } from './health'
 import type { IssueOverlay, MeshReport, RepairOptions } from './health'
 
+/** Present when running inside the desktop app (electron/preload.cjs). */
+interface Desktop {
+  platform: string
+  onOpenFiles(cb: (files: { name: string; data: Uint8Array<ArrayBuffer> }[]) => void): void
+  onUpdate(cb: (u: { state: 'ready' | 'available'; version: string; url?: string }) => void): void
+  ready(): void
+  restartToUpdate(): void
+}
+const desktop = (window as { desktop?: Desktop }).desktop
+
 // Updates never reload on their own: with nothing open they apply at once, otherwise the user picks when.
-// An update that's put off installs by itself the next time the app is opened.
-const updateSW = registerSW({
-  immediate: true,
-  onNeedRefresh() {
-    if (!viewer.model && !loading.classList.contains('show')) return void updateSW(true)
-    const note = h(
-      'div',
-      { class: 'toast glass update' },
-      h('span', {}, 'A new version is ready.'),
-      h('button', { class: 'btn', onclick: () => updateSW(true) }, 'Reload'),
-      h('button', { class: 'btn ghost', onclick: () => note.remove() }, 'Later'),
-    )
-    toasts.append(note)
-  },
-})
+// One that's put off still lands: the web app picks it up next time it opens, the desktop app installs it on quit.
+function offerUpdate(text: string, label: string, apply: () => void, applyIfIdle = true) {
+  if (applyIfIdle && !viewer.model && !loading.classList.contains('show')) return apply()
+  const note = h(
+    'div',
+    { class: 'toast glass update' },
+    h('span', {}, text),
+    h('button', { class: 'btn', onclick: () => (note.remove(), apply()) }, label),
+    h('button', { class: 'btn ghost', onclick: () => note.remove() }, 'Later'),
+  )
+  toasts.append(note)
+}
+
+// The desktop app serves its own copy of the site and updates through GitHub Releases instead.
+const updateSW = desktop
+  ? null
+  : registerSW({ immediate: true, onNeedRefresh: () => offerUpdate('A new version is ready.', 'Reload', () => updateSW?.(true)) })
 
 // ------------------------------------------------------------------- helpers
 type Attrs = Record<string, any>
@@ -1295,7 +1307,7 @@ document.querySelectorAll<HTMLElement>('[data-action="open"]').forEach((el) => e
 
 // Windows: offer the File Explorer thumbnail add-on (windows-thumbnails/) on the home page
 const isWindows = /Windows/i.test((navigator as any).userAgentData?.platform ?? navigator.userAgent)
-document.querySelectorAll<HTMLElement>('.hero-win').forEach((el) => (el.hidden = !isWindows))
+document.querySelectorAll<HTMLElement>('.hero-win').forEach((el) => (el.hidden = !isWindows || !!desktop))
 
 // ------------------------------------------------------------------- PWA install + file handling
 let installPrompt: (Event & { prompt: () => void }) | null = null
@@ -1319,6 +1331,16 @@ if (lq?.setConsumer) {
     const files = await Promise.all(params.files.map((f) => f.getFile()))
     openFiles(files)
   })
+}
+
+// Desktop app: files opened from the OS (with their .mtl / textures / .bin), and downloaded updates.
+if (desktop) {
+  desktop.onOpenFiles((files) => openFiles(files.map((f) => new File([f.data], f.name))))
+  desktop.onUpdate((u) => {
+    if (u.state === 'ready') offerUpdate(`Version ${u.version} is ready.`, 'Restart', () => desktop.restartToUpdate())
+    else if (u.url) offerUpdate(`Version ${u.version} is available.`, 'Download', () => window.open(u.url, '_blank'), false)
+  })
+  desktop.ready()
 }
 
 // ?url=https://example.com/model.stl
