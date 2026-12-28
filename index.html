@@ -12,6 +12,19 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
     <meta property="og:title" content="3D Viewer" />
     <meta property="og:description" content="Open STL, STEP, IGES, glTF, OBJ, FBX, 3MF and more in your browser. Export to STL, OBJ, GLB." />
+    <script>
+      // Launched with a file (desktop app, "Open with" on the installed web app, ?url=): show a spinner
+      // instead of the home screen from the first paint. main.ts ends this once the model loads or fails.
+      ;(() => {
+        const q = new URLSearchParams(location.search)
+        if (!q.has('open') && !q.has('url')) return
+        document.documentElement.classList.add('opening')
+        if (!q.has('open')) return
+        document.documentElement.dataset.opening = q.get('open')
+        q.delete('open') // so a reload doesn't wait for a file again
+        history.replaceState(null, '', location.pathname + (String(q) ? '?' + q : '') + location.hash)
+      })()
+    </script>
   </head>
   <body>
     <div id="app">
@@ -41,6 +54,9 @@
           </p>
         </div>
       </section>
+
+      <!-- Stands in for the home screen until main.ts runs when launched with a file (see <head>) -->
+      <div class="loading boot"><div class="box glass"><div class="spinner"></div><div class="file"></div><div class="msg">Opening…</div></div></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

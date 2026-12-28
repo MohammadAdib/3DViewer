@@ -14,7 +14,7 @@ import type { IssueOverlay, MeshReport, RepairOptions } from './health'
 /** Present when running inside the desktop app (electron/preload.cjs). */
 interface Desktop {
   platform: string
-  onOpenFiles(cb: (files: { name: string; data: Uint8Array<ArrayBuffer> }[]) => void): void
+  onOpenFiles(cb: (files: { name: string; data: Uint8Array<ArrayBuffer> }[], error?: string) => void): void
   onUpdate(cb: (u: { state: 'ready' | 'available'; version: string; url?: string }) => void): void
   ready(): void
   restartToUpdate(): void
@@ -1035,8 +1035,25 @@ viewer.onError = (m) => {
 }
 
 // ------------------------------------------------------------------- actions
+// While a file opens, the home screen gives way to the spinner (`opening` on <html>). index.html sets it
+// before the first paint when the app is launched with a file, so the home screen never flashes up.
+const root = document.documentElement
+let opens = 0
+let launching = root.classList.contains('opening')
+
+/** Ends a file launch that won't load anything (unreadable file, failed download, nothing arrived). */
+function cancelLaunch() {
+  if (!launching || opens) return
+  launching = false
+  loading.classList.remove('show')
+  root.classList.remove('opening')
+}
+
 async function openFiles(files: File[], reload = false) {
   if (!files.length) return
+  launching = false
+  opens++
+  root.classList.add('opening')
   const primary = files.find((f) => extOf(f.name) in FORMATS) ?? files[0]
   loadingFile.textContent = primary.name
   loadingMsg.textContent = 'Opening…'
@@ -1053,7 +1070,10 @@ async function openFiles(files: File[], reload = false) {
     console.error(err)
     toast((err as Error).message || 'Failed to load file', 'err', 6000)
   } finally {
-    loading.classList.remove('show')
+    if (--opens === 0) {
+      loading.classList.remove('show')
+      root.classList.remove('opening')
+    }
   }
 }
 
@@ -1327,7 +1347,7 @@ window.addEventListener('appinstalled', () => {
 const lq = (window as any).launchQueue
 if (lq?.setConsumer) {
   lq.setConsumer(async (params: { files: FileSystemFileHandle[] }) => {
-    if (!params.files?.length) return
+    if (!params.files?.length) return cancelLaunch()
     const files = await Promise.all(params.files.map((f) => f.getFile()))
     openFiles(files)
   })
@@ -1335,7 +1355,13 @@ if (lq?.setConsumer) {
 
 // Desktop app: files opened from the OS (with their .mtl / textures / .bin), and downloaded updates.
 if (desktop) {
-  desktop.onOpenFiles((files) => openFiles(files.map((f) => new File([f.data], f.name))))
+  desktop.onOpenFiles((files, error) => {
+    if (error) {
+      toast(error, 'err', 6000)
+      cancelLaunch()
+    }
+    openFiles(files.map((f) => new File([f.data], f.name)))
+  })
   desktop.onUpdate((u) => {
     if (u.state === 'ready') offerUpdate(`Version ${u.version} is ready.`, 'Restart', () => desktop.restartToUpdate())
     else if (u.url) offerUpdate(`Version ${u.version} is available.`, 'Download', () => window.open(u.url, '_blank'), false)
@@ -1357,12 +1383,21 @@ if (urlParam) {
       openFiles([new File([await res.blob()], name)])
     } catch (e) {
       loading.classList.remove('show')
+      cancelLaunch()
       toast(`Could not fetch model: ${(e as Error).message}`, 'err', 6000)
     }
   })()
 }
 
 // ------------------------------------------------------------------- init
+// Launched with a file: swap index.html's stand-in spinner for the real one until the file arrives.
+document.querySelector('.loading.boot')?.remove()
+if (launching && !urlParam) {
+  loadingFile.textContent = root.dataset.opening ?? ''
+  loadingMsg.textContent = 'Opening…'
+  loading.classList.add('show')
+  setTimeout(cancelLaunch, 15000) // nothing came (e.g. ?open typed by hand): back to the home screen
+}
 viewer.apply(loadSettings())
 viewer.onChange = () => {
   if (viewer.model) renderStatsDebounced()

@@ -5,8 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('desktop', {
   platform: process.platform,
-  /** Files opened from the OS (double-click, "Open with", second launch): [{ name, data: Uint8Array }]. */
-  onOpenFiles: (cb) => ipcRenderer.on('desktop:open-files', (_e, files) => cb(files)),
+  /** Files opened from the OS (double-click, "Open with", second launch): [{ name, data: Uint8Array }], or [] and an error. */
+  onOpenFiles: (cb) => ipcRenderer.on('desktop:open-files', (_e, files, error) => cb(files, error)),
   /** { state: 'ready', version } once an update is downloaded; { state: 'available', version, url } if it must be downloaded by hand. */
   onUpdate: (cb) => ipcRenderer.on('desktop:update', (_e, info) => cb(info)),
   /** Call after registering the handlers above; queued files and update news are delivered then. */

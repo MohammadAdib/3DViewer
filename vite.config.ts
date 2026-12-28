@@ -54,7 +54,8 @@ export default defineConfig({
           { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
         // Installed PWA becomes an "Open with…" target for model files.
-        file_handlers: [{ action: base, accept: MODEL_TYPES }],
+        // `?open` makes a new window show a spinner rather than the home screen while the file arrives.
+        file_handlers: [{ action: `${base}?open`, accept: MODEL_TYPES }],
         launch_handler: { client_mode: 'focus-existing' },
       },
       workbox: {

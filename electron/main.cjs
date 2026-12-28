@@ -22,6 +22,10 @@ const SIDECAR_BUDGET = 512 * 1024 * 1024
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } },
 ])
+// Launch speed: Chromium starts its helper processes one at a time, and where security software checks each new
+// process (e.g. Defender for Endpoint) every launch costs 300-700 ms. The network service only serves the bundled
+// page and the update check here, so running it inside this process saves a launch before the page's own (~0.8 s).
+app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2')
 
 let win = null
 let rendererReady = false
@@ -76,7 +80,7 @@ function start() {
   createWindow()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
   if (smoke) runSmokeTest()
-  else checkForUpdates()
+  else win.webContents.once('did-finish-load', () => setTimeout(checkForUpdates, 2000)) // keep it off the launch path
 }
 
 /** Serves the web build: app://viewer/3DViewer/... → <resources>/web/... */
@@ -115,8 +119,10 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false },
   })
+  // Show the window right away (painted in backgroundColor) rather than after the page's first paint, which
+  // waits on the renderer process starting.
   if (saved.maximized) win.maximize()
-  win.once('ready-to-show', () => !smoke && win.show())
+  if (!smoke) win.show()
   win.on('close', () => {
     try {
       fs.writeFileSync(stateFile(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() }))
@@ -144,7 +150,9 @@ function createWindow() {
     item.setSaveDialogOptions({ defaultPath: path.join(lastSaveDir(), item.getFilename()) })
     item.once('done', (_ev, state) => state === 'completed' && rememberSaveDir(path.dirname(item.getSavePath())))
   })
-  win.loadURL(ORIGIN + BASE)
+  // Launched with a file: `?open` makes the page show a spinner, not the home screen, until it arrives.
+  const launchFile = pendingPaths.at(-1)
+  win.loadURL(ORIGIN + BASE + (launchFile ? `?open=${encodeURIComponent(path.basename(launchFile))}` : ''))
 }
 
 let saveDir = null
@@ -177,6 +185,7 @@ async function flushPaths() {
     win?.webContents.send('desktop:open-files', files)
   } catch (err) {
     console.error('open failed', err)
+    win?.webContents.send('desktop:open-files', [], `Couldn't open ${path.basename(next)}: ${err.code ?? err.message}`)
   }
 }
 

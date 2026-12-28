@@ -341,6 +341,9 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.2); }
 @keyframes blink { 50% { opacity: .3; } }
 
 .has-model .hero { display: none; }
+/* Opening a file with no model shown yet: a spinner instead of the home screen (index.html, openFiles) */
+.opening .hero { display: none; }
+.opening .loading.boot { display: grid; }
 body:not(.has-model) .needs-model { display: none !important; }
 
 /* ---------------------------------------------------------------- mobile */
