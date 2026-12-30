@@ -3,12 +3,13 @@
 # 3D Viewer
 
 A fast 3D model viewer and converter for STEP, IGES, STL, glTF, OBJ and more.
-Use it [in your browser](https://mohammadadib.github.io/3DViewer/), where nothing is uploaded and it works offline once loaded,
-or install the desktop app for Windows, macOS and Linux.
+Use it [in your browser](https://mohammadadib.github.io/3DViewer/), where nothing is uploaded and it works offline once loaded.
+To keep it on your computer, [install the desktop app](#desktop-app) for Windows, macOS and Linux, or
+[install the web app](#web-app) from Chrome or Edge.
 
 **[Open in browser](https://mohammadadib.github.io/3DViewer/)** &nbsp;·&nbsp;
 **[Download for Windows, macOS, Linux](https://github.com/MohammadAdib/3DViewer/releases/latest)** &nbsp;·&nbsp;
-**[File Explorer thumbnails](#file-explorer-thumbnails-windows)** &nbsp;·&nbsp;
+**[Install the web app](#web-app)** &nbsp;·&nbsp;
 **[Keyboard shortcuts](#keyboard-shortcuts)**
 
 ![3D Viewer on Windows showing an RTX 4090 circuit board, 5.9 million triangles, with the lighting panel open](docs/screenshots/gpu.jpg)
@@ -40,7 +41,12 @@ or install the desktop app for Windows, macOS and Linux.
   </tr>
 </table>
 
-## Download
+## Install
+
+Both give 3D Viewer its own window and icon and work offline. The desktop app also finds the `.mtl`, `.bin` and
+texture files next to a model by itself, and on Windows it adds [File Explorer thumbnails](#file-explorer-thumbnails-windows).
+
+### Desktop app
 
 | Platform | File on the [latest release](https://github.com/MohammadAdib/3DViewer/releases/latest) |
 | --- | --- |
@@ -57,12 +63,18 @@ or install the desktop app for Windows, macOS and Linux.
 - **Linux:** make the AppImage executable (`chmod +x`) and run it. If it doesn't start on a recent Ubuntu,
   install `libfuse2` (`libfuse2t64` on 24.04 and later).
 
-On Windows the app's top bar is also the window's title bar. The desktop app checks for updates when it starts and downloads them in the background, then asks
-whether to restart and update now. If you choose Later, the update installs when you close the app. Unsigned Mac builds can't update themselves, so on a Mac it
-shows a link to the new version instead.
+It shows up in **Open with…** for model files on Windows and macOS, without taking over the app that already opens them.
+On Windows the app's top bar is also the window's title bar.
 
-You can also install the web version from your browser (the install button at the top right). Once installed,
-it registers as an **Open with…** handler for model files.
+The desktop app checks for updates when it starts and downloads them in the background, then asks whether to restart
+and update now. If you choose Later, the update installs when you close the app. Unsigned Mac builds can't update
+themselves, so on a Mac it shows a link to the new version instead.
+
+### Web app
+
+Open [3D Viewer](https://mohammadadib.github.io/3DViewer/) in Chrome or Edge and click the install button at the top
+right, or the install icon in the address bar. Once installed it registers as an **Open with…** handler for model files.
+When a new version is out it updates right away if no model is open, and otherwise asks before reloading.
 
 ## Formats
 
