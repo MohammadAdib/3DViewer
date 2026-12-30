@@ -1,3 +1,5 @@
+<img src="public/favicon.svg" width="112" align="right" alt="">
+
 # 3D Viewer
 
 A fast 3D model viewer and converter for STEP, IGES, STL, glTF, OBJ and more.
@@ -6,7 +8,8 @@ or install the desktop app for Windows, macOS and Linux.
 
 **[Open in browser](https://mohammadadib.github.io/3DViewer/)** &nbsp;·&nbsp;
 **[Download for Windows, macOS, Linux](https://github.com/MohammadAdib/3DViewer/releases/latest)** &nbsp;·&nbsp;
-**[File Explorer thumbnails](#file-explorer-thumbnails-windows)**
+**[File Explorer thumbnails](#file-explorer-thumbnails-windows)** &nbsp;·&nbsp;
+**[Keyboard shortcuts](#keyboard-shortcuts)**
 
 ![3D Viewer on Windows showing an RTX 4090 circuit board, 5.9 million triangles, with the lighting panel open](docs/screenshots/gpu.jpg)
 
@@ -92,7 +95,29 @@ next to the model automatically.
   (desktop app, Chrome and Edge; the list keeps where each file is, not a copy of it)
 - `?url=<model-url>` opens a remote model
 
-Press <kbd>?</kbd> in the app for keyboard shortcuts.
+## Keyboard shortcuts
+
+| | |
+| --- | --- |
+| `O` / `Ctrl+O` | Open files |
+| `1` … `6` | Front, back, left, right, top, bottom view |
+| `0` | Isometric view |
+| `F` | Fit the model in view |
+| `P` | Perspective / orthographic |
+| `R` | Auto-rotate |
+| `G` | Grid |
+| `W` / `E` | Wireframe / edge lines |
+| `X` | Section cut along X, Y, Z, then off |
+| `M` | Measure |
+| `D` | Mesh check and repair |
+| `I` | Model info |
+| `S` | Screenshot |
+| `H` | Show or hide the panel |
+| `Esc` | Close or cancel |
+| `?` | Show the shortcuts in the app |
+
+Drag to orbit, right-drag to pan, scroll to zoom, and double-click to set the point the camera orbits around.
+On a touchpad, swipe with two fingers to orbit (hold `Shift` to pan) and pinch to zoom. On a Mac, `Ctrl` is `⌘`.
 
 ## File Explorer thumbnails (Windows)
 
