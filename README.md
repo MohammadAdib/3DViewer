@@ -136,7 +136,8 @@ On a touchpad, swipe with two fingers to orbit (hold `Shift` to pan) and pinch t
 ![File Explorer thumbnails for GLB files](docs/screenshots/thumbnails.png)
 
 An optional add-on that shows real previews of **STL, OBJ, PLY, 3MF and GLB** files in File Explorer, instead of
-blank icons. The Windows desktop installer sets it up, or you can get it on its own:
+blank icons, and of **STEP and IGES** files when the desktop app is installed. The Windows desktop installer sets it up,
+or you can get it on its own:
 [`3DViewer-Thumbnails-Setup.exe`](https://github.com/MohammadAdib/3DViewer/releases/latest/download/3DViewer-Thumbnails-Setup.exe).
 It's a small native handler written in Rust; see [`windows-thumbnails/`](windows-thumbnails/README.md).
 

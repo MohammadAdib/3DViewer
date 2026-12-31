@@ -120,7 +120,8 @@ fn install(quiet: bool) -> Result<Option<String>, String> {
     if !quiet
         && !ask(&format!(
             "Show previews of 3D models in File Explorer?\n\n\
-             This adds thumbnails for {FORMATS} files, drawn the way 3D Viewer shows them. \
+             This adds thumbnails for {FORMATS} files, drawn the way 3D Viewer shows them, \
+             and for STEP and IGES files when the 3D Viewer desktop app is installed. \
              It installs for your Windows account only and doesn't need admin rights.\n\n\
              Install now?"
         ))
@@ -163,7 +164,7 @@ fn install(quiet: bool) -> Result<Option<String>, String> {
 }
 
 fn uninstall(quiet: bool) -> Result<Option<String>, String> {
-    if !quiet && !ask(&format!("Remove {PRODUCT}?\n\nFile Explorer will go back to showing plain icons for {FORMATS} files.")) {
+    if !quiet && !ask(&format!("Remove {PRODUCT}?\n\nFile Explorer will go back to showing plain icons for 3D model files.")) {
         return Ok(None);
     }
     let dir = install_dir()?;

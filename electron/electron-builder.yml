@@ -41,10 +41,15 @@ fileAssociations:
 win:
   icon: build/icon.ico
   target: nsis
-  # File Explorer thumbnails (windows-thumbnails/); installed by build/installer.nsh
+  # File Explorer thumbnails (windows-thumbnails/); installed by build/installer.nsh. cadmesh.cjs reads STEP and IGES
+  # files for it with OpenCascade: the glue code here, the WebAssembly from the site's own copy (resources/web/assets).
   extraResources:
     - from: ../windows-thumbnails/dist/3DViewer-Thumbnails-Setup.exe
       to: thumbnails/3DViewer-Thumbnails-Setup.exe
+    - from: thumbnails/cadmesh.cjs
+      to: thumbnails/cadmesh.cjs
+    - from: ../node_modules/occt-import-js/dist/occt-import-js.js
+      to: thumbnails/occt-import-js.js
 nsis:
   oneClick: true
   perMachine: false

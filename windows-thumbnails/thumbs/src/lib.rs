@@ -1,5 +1,6 @@
 //! File Explorer thumbnails for 3D model files, rendered in the 3D Viewer's style.
 
+pub mod cad;
 pub mod mesh;
 pub mod render;
 mod glb;
@@ -14,7 +15,7 @@ mod com;
 pub use mesh::Mesh;
 pub use render::Image;
 
-/// File types the thumbnail handler registers for.
+/// File types the thumbnail handler registers for (and [`cad::EXTENSIONS`] while the desktop app is installed).
 pub const EXTENSIONS: &[&str] = &[".stl", ".obj", ".ply", ".3mf", ".glb"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

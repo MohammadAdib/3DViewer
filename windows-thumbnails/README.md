@@ -7,6 +7,11 @@ Supported: **STL** (binary and ASCII), **OBJ**, **PLY** (with vertex/face colour
 (including PrusaSlicer / Orca / Bambu projects and colours) and **GLB** (including
 meshopt-compressed and quantised files; Draco-compressed parts are skipped).
 
+**STEP** and **IGES** too (with their colours) when the 3D Viewer desktop app is installed: only OpenCascade can
+read them, and the app has it. Each takes a second or a few to draw; one that takes over a minute keeps its icon.
+
+Files over 512 MB keep their icon.
+
 ![Thumbnails drawn by the add-on](../docs/screenshots/thumbnails.png)
 
 A web app can't do this on its own: Explorer only takes previews from native thumbnail
@@ -14,7 +19,7 @@ handlers, so this is a separate, optional download.
 
 ## Install
 
-The [3D Viewer desktop app](../README.md#download) installer for Windows sets this up for you. To install it on
+The [3D Viewer desktop app](../README.md#desktop-app) installer for Windows sets this up for you. To install it on
 its own, download
 [`3DViewer-Thumbnails-Setup.exe`](https://github.com/MohammadAdib/3DViewer/releases/latest/download/3DViewer-Thumbnails-Setup.exe)
 and run it.
@@ -31,6 +36,11 @@ and run it.
   so it runs in Explorer's isolated thumbnail process). It parses the file and renders it
   with a small software rasteriser: supersampled, flat-shaded, Blender-style outline,
   transparent background. Registration is per user under `HKCU\Software\Classes`.
+- STEP and IGES (`thumbs/src/cad.rs`): the DLL runs the desktop app's
+  [`cadmesh.cjs`](../electron/thumbnails/cadmesh.cjs) with the app's own Node (`ELECTRON_RUN_AS_NODE`), the model
+  piped in and a binary PLY piped back, at most two at once. The app's installer
+  ([`installer.nsh`](../electron/build/installer.nsh)) says where the app is (`HKCU\Software\com.mohammadadib.viewer3d`),
+  and the DLL registers for these files only while the app is there and no other program previews them.
 - `setup/` — a one-file installer that embeds the DLL, copies it into place, registers it
   and adds the Apps entry.
 

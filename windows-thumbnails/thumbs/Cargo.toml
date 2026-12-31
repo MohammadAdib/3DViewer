@@ -1,6 +1,6 @@
 [package]
 name = "viewer3d_thumbs"
-description = "File Explorer thumbnails for 3D model files (STL, OBJ, PLY, 3MF, GLB)"
+description = "File Explorer thumbnails for 3D model files (STL, OBJ, PLY, 3MF, GLB, and STEP / IGES with the desktop app)"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
