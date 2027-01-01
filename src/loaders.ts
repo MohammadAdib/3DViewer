@@ -6,6 +6,22 @@ export type UpAxis = 'y' | 'z'
 // Neutral Blender-style gray for models that carry no color of their own.
 export const DEFAULT_COLOR = 0xcccccc
 
+/** Marks a material the viewer made because the file had none, for {@link LoadedModel.plain}. */
+function plain<M extends THREE.Material>(m: M): M {
+  m.userData.plain = true
+  return m
+}
+
+/** Whether every material in the model is one the viewer made. */
+function isPlain(object: THREE.Object3D) {
+  let plain = true
+  object.traverse((o) => {
+    const mat = (o as THREE.Mesh).material
+    if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) if (!m.userData.plain) plain = false
+  })
+  return plain
+}
+
 export interface LoadedModel {
   object: THREE.Object3D
   name: string
@@ -15,6 +31,8 @@ export interface LoadedModel {
   bytes: number
   /** Detail level a CAD (B-Rep) model was tessellated at. */
   cadQuality?: number
+  /** The file has no colours or textures of its own: every material is the viewer's grey. */
+  plain: boolean
 }
 
 export type Progress = (msg: string) => void
@@ -84,6 +102,7 @@ export async function loadFiles(files: File[], onProgress: Progress, cadQuality 
     object.name ||= primary.name
     return {
       object,
+      plain: isPlain(object),
       name: primary.name,
       format: FORMATS[ext].label,
       upAxis: FORMATS[ext].up,
@@ -103,15 +122,12 @@ function meshFromGeometry(geometry: THREE.BufferGeometry, allowPoints = false): 
   const hasColor = !!geometry.attributes.color
   const isPoints = allowPoints && !geometry.index
   if (isPoints) {
-    const pts = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: hasColor }))
-    return pts
+    const mat = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: hasColor })
+    return new THREE.Points(geometry, hasColor ? mat : plain(mat))
   }
   if (!geometry.attributes.normal) geometry.computeVertexNormals()
-  const mesh = new THREE.Mesh(
-    geometry,
-    new THREE.MeshStandardMaterial({ color: hasColor ? 0xffffff : DEFAULT_COLOR, vertexColors: hasColor, metalness: 0.1, roughness: 0.5 }),
-  )
-  return mesh
+  const mat = new THREE.MeshStandardMaterial({ color: hasColor ? 0xffffff : DEFAULT_COLOR, vertexColors: hasColor, metalness: 0.1, roughness: 0.5 })
+  return new THREE.Mesh(geometry, hasColor ? mat : plain(mat))
 }
 
 async function parse(
@@ -138,7 +154,10 @@ async function parse(
       const mesh = meshFromGeometry(geom) as THREE.Mesh
       // Binary STL with per-face colours
       const anyGeom = geom as any
-      if (anyGeom.hasColors) (mesh.material as THREE.MeshStandardMaterial).vertexColors = true
+      if (anyGeom.hasColors) {
+        ;(mesh.material as THREE.MeshStandardMaterial).vertexColors = true
+        delete (mesh.material as THREE.Material).userData.plain
+      }
       return { object: mesh, animations: none }
     }
     case 'glb':
@@ -174,7 +193,7 @@ async function parse(
         obj.traverse((o) => {
           if ((o as THREE.Mesh).isMesh) {
             const m = o as THREE.Mesh
-            m.material = new THREE.MeshStandardMaterial({ color: DEFAULT_COLOR, metalness: 0.1, roughness: 0.5 })
+            m.material = plain(new THREE.MeshStandardMaterial({ color: DEFAULT_COLOR, metalness: 0.1, roughness: 0.5 }))
           }
         })
       }
@@ -320,10 +339,13 @@ async function parseCad(ext: string, buffer: ArrayBuffer, onProgress: Progress, 
     else g.computeVertexNormals()
     g.setIndex(new THREE.BufferAttribute(m.index, 1))
 
-    const base = m.color ? new THREE.Color().setRGB(...m.color, THREE.SRGBColorSpace) : new THREE.Color(DEFAULT_COLOR)
-    const mat = () => new THREE.MeshStandardMaterial({ color: base, metalness: 0.15, roughness: 0.45 })
+    /** A material in the file's colour, or the viewer's grey where it has none. */
+    const mat = (c: [number, number, number] | null) => {
+      const mm = new THREE.MeshStandardMaterial({ color: DEFAULT_COLOR, metalness: 0.15, roughness: 0.45 })
+      return c ? (mm.color.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace), mm) : plain(mm)
+    }
     const faceColored = m.faces.some((f) => f.color)
-    let material: THREE.Material | THREE.Material[] = mat()
+    let material: THREE.Material | THREE.Material[] = mat(m.color)
     if (faceColored) {
       // Per-face colours → geometry groups with a material per distinct colour.
       const mats: THREE.MeshStandardMaterial[] = []
@@ -335,9 +357,7 @@ async function parseCad(ext: string, buffer: ArrayBuffer, onProgress: Progress, 
         if (mi === undefined) {
           mi = mats.length
           key.set(k, mi)
-          const mm = mat()
-          if (c) mm.color.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)
-          mats.push(mm)
+          mats.push(mat(c))
         }
         g.addGroup(f.first * 3, (f.last - f.first + 1) * 3, mi)
       }

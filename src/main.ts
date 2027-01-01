@@ -1,7 +1,7 @@
 import './style.css'
 import { registerSW } from 'virtual:pwa-register'
 import { Viewer, DEFAULTS, ENVS, formatLen, turnRotation } from './viewer'
-import type { Settings, EnvId, ViewName } from './viewer'
+import type { Settings, EnvId, ViewName, MaterialMode } from './viewer'
 import { ACCEPT, FORMATS, cadCounter, extOf, loadFiles, tessellateCad } from './loaders'
 import type { LoadedModel } from './loaders'
 import { findLooseParts, splitMesh, splittableMeshes } from './parts'
@@ -121,7 +121,8 @@ const save = () => {
   saveTimer = window.setTimeout(() => {
     try {
       // Only store what differs from the defaults, so a changed default reaches everyone who never touched it.
-      const changed = Object.fromEntries(Object.entries(viewer.s).filter(([k, v]) => v !== DEFAULTS[k as keyof Settings]))
+      const s = { ...viewer.s, materialMode: chosenLook }
+      const changed = Object.fromEntries(Object.entries(s).filter(([k, v]) => v !== DEFAULTS[k as keyof Settings]))
       localStorage.setItem(STORE, JSON.stringify(changed))
       localStorage.removeItem(STORE_V1)
     } catch { /* private mode */ }
@@ -132,11 +133,14 @@ const app = $('#app')
 const stage = $('#stage')
 const viewer = new Viewer(stage)
 let currentFiles: File[] = []
+/** The material mode last picked (custom colour, normals, X-ray…), kept for models with no look of their own. */
+let chosenLook: MaterialMode = 'original'
 let loadMs = 0
 
 const syncers: (() => void)[] = []
 const sync = () => syncers.forEach((f) => f())
 const set = (patch: Partial<Settings>) => {
+  if (patch.materialMode) chosenLook = patch.materialMode
   viewer.apply(patch)
   save()
   sync()
@@ -1230,6 +1234,12 @@ function showModel(model: LoadedModel, reload = false) {
   const p = PER_MODEL
   const s = viewer.s
   if (!reload && (s.section !== p.section || s.upAxis !== p.upAxis || s.rotX || s.rotY || s.rotZ)) viewer.apply(p)
+  // A model with colours or textures of its own opens as it is; a plain one takes the look last chosen
+  const look = model.plain ? chosenLook : 'original'
+  if (!reload && s.materialMode !== look) {
+    viewer.apply({ materialMode: look })
+    sync()
+  }
   viewer.setMeasuring(false)
   viewer.setModel(model)
   document.body.classList.add('has-model')
@@ -1552,6 +1562,7 @@ if (launching && !urlParam) {
   setTimeout(cancelLaunch, 15000) // nothing came (e.g. ?open typed by hand): back to the home screen
 }
 viewer.apply(loadSettings())
+chosenLook = viewer.s.materialMode
 viewer.onChange = () => {
   if (viewer.model) renderStatsDebounced()
 }
