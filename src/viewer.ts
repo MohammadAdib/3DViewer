@@ -63,11 +63,11 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   env: 'studio',
-  envIntensity: 1,
+  envIntensity: 2,
   envRotation: 0,
   background: 'gradient',
   bgColor: '#15171f',
-  keyIntensity: 2.2,
+  keyIntensity: 6,
   keyColor: '#ffffff',
   keyAzimuth: 35,
   keyElevation: 55,

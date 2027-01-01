@@ -717,7 +717,11 @@ const lightPage = h(
     slider('Exposure', 'exposure', 0.1, 3, 0.01),
     seg('Tone map', 'toneMapping', [['agx', 'AgX'], ['aces', 'ACES'], ['neutral', 'Neutral'], ['none', 'Off']], true),
   ),
+  h('div', { class: 'row-btns reset' }, h('button', { class: 'btn', onclick: () => resetLighting() }, 'Reset lighting')),
 )
+/** Everything on the Light tab, back to the defaults. */
+const LIGHT_KEYS = ['env', 'envIntensity', 'envRotation', 'background', 'bgColor', 'keyIntensity', 'keyColor', 'keyAzimuth', 'keyElevation', 'shadows', 'ambient', 'exposure', 'toneMapping'] as const
+const resetLighting = () => set(Object.fromEntries(LIGHT_KEYS.map((k) => [k, DEFAULTS[k]])))
 
 const PRESETS: { name: string; color: string; metalness: number; roughness: number; clearcoat: number; transmission?: number }[] = [
   { name: 'Ceramic', color: '#f1eee8', metalness: 0, roughness: 0.25, clearcoat: 0.7 },
