@@ -1,7 +1,7 @@
 {
   "name": "3d-viewer-desktop",
   "productName": "3D Viewer",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Fast 3D model viewer & converter (STL, STEP, IGES, glTF, OBJ, FBX, 3MF, PLY...)",
   "author": "Mohammad Adib",
   "homepage": "https://mohammadadib.github.io/3DViewer/",
